@@ -1,6 +1,8 @@
 name: All in App candidate - updates and completion
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/all-in-app-update-20261214]
 permissions:
   contents: read
 jobs:
