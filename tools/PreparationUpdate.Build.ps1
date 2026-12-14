@@ -28,7 +28,7 @@ function Get-PreparationUpdateBuildIdentity {
                 @($elements | Where-Object { $_.Name -cnotin @('Modulus','Exponent') -or $_.NamespaceURI }).Count -gt 0 -or
                 @($elements.Name | Select-Object -Unique).Count -ne 2) { throw 'Seuls Modulus et Exponent publics sont autorises dans la cle de confiance.' }
             $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
-    $rsa.PersistKeyInCsp=$false
+            $rsa.PersistKeyInCsp=$false
             try {
                 $rsa.FromXmlString($key)
                 if ($rsa.KeySize -lt 3072) { throw 'Cle publique RSA 3072 bits minimum requise ; aucune cle privee dans le depot.' }

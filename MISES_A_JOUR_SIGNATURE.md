@@ -1,6 +1,6 @@
 # Signature et distribution All in App
 
-Le dépôt public de distribution est [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases). Le propriétaire l’a créé après le refus de création par la connexion ; les droits de publication et le README ont ensuite été vérifiés. Aucun EXE ni manifeste non signé n’y est publié.
+Le dépôt public de distribution est [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases). Le README et les droits de publication ont été vérifiés. Aucun EXE ni manifeste non signé n’y est publié.
 
 Le candidat ne contient aucune clé privée. La clé publique vide désactive les mises à jour. La première installation du nouvel EXE validé sur chaque clé USB reste manuelle ; les anciennes versions ne possèdent pas de programme de mise à jour.
 

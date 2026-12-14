@@ -144,7 +144,8 @@
     "tools/Collect-PreparationWindowsEvidence.ps1",
     "MISES_A_JOUR_SIGNATURE.md",
     "tools/Test-PreparationFinalSettings.ps1",
-    "tools/Test-PreparationUpdateBuild.ps1"
+    "tools/Test-PreparationUpdateBuild.ps1",
+    "tools/Test-PreparationUpdateStartupNative.ps1"
   ],
   "ProtectedPaths": [
     "assets/**",

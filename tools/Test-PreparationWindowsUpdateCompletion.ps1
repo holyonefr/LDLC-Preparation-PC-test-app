@@ -10,7 +10,7 @@ function Stop-IfRequested {if($script:cancel){throw 'LDLC_STOP_REQUESTED'}}
 function Start-Sleep {param($Milliseconds)}
 function Get-PreparationWindowsUpdateSnapshot {
     param($Deadline)
-    if($script:busyErrorsLeft -gt 0){$script:busyErrorsLeft--;throw [Runtime.InteropServices.COMException]::new('Windows operation already in progress', -2145124343)}
+    if($script:busyErrorsLeft -gt 0){$script:busyErrorsLeft--;throw [Exception]::new('COM wrapper fixture',[Runtime.InteropServices.COMException]::new('Windows operation already in progress', -2145124343))}
     $index=[math]::Min($script:index,$script:states.Count-1);$script:index++
     if($script:queryFailure){throw 'WUA query denied'}
     return $script:states[$index]
