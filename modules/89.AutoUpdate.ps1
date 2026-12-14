@@ -4,7 +4,7 @@ $script:PreparationUpdateIdentity = $null
 function Read-PreparationSignedUpdate {
     param([string]$Envelope, $Identity, [version]$CurrentVersion)
     if (-not $Identity.PublicKeyXml) { throw 'Cle publique de mise a jour non configuree.' }
-    $signed = $Envelope | ConvertFrom-Json -ErrorAction Stop
+    $signed = $Envelope.TrimStart([char]0xfeff) | ConvertFrom-Json -ErrorAction Stop
     $bytes = [Convert]::FromBase64String($signed.Payload)
     if ($bytes.Length -gt 16384) { throw 'Manifeste trop volumineux.' }
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
@@ -83,6 +83,8 @@ function Install-PreparationUpdateTransaction {
         if ((Get-FileHash -LiteralPath $Downloaded -Algorithm SHA256).Hash -ine $Hash) { throw 'Empreinte du telechargement invalide.' }
         if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $ExpectedOldHash) { throw 'Executable modifie depuis la verification.' }
         Copy-Item -LiteralPath $Downloaded -Destination $staged -ErrorAction Stop
+        $copyStream=[IO.File]::Open($staged,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read)
+        try{$copyStream.Flush($true)}finally{$copyStream.Dispose()}
         if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ine $Hash) { throw 'Copie USB corrompue.' }
         Move-Item -LiteralPath $Target -Destination $backup -ErrorAction Stop
         $moved = $true
@@ -99,6 +101,26 @@ function Install-PreparationUpdateTransaction {
         }
         throw $failure
     } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } }
+}
+
+function Get-PreparationUpdateEnvelope {
+    param([string]$Url)
+    $request=[Net.HttpWebRequest]::Create($Url)
+    $request.UserAgent='All-in-App-Updater/1'
+    $request.Timeout=5000;$request.ReadWriteTimeout=5000
+    $request.Headers['Cache-Control']='no-cache'
+    $response=$null;$stream=$null;$memory=New-Object IO.MemoryStream
+    $deadline=[datetime]::UtcNow.AddSeconds(10)
+    try{
+        $response=$request.GetResponse()
+        if($response.ContentLength -gt 32768){throw 'Manifeste trop volumineux.'}
+        $stream=$response.GetResponseStream();$buffer=New-Object byte[] 4096
+        while(($read=$stream.Read($buffer,0,$buffer.Length)) -gt 0){
+            if($memory.Length+$read -gt 32768 -or [datetime]::UtcNow -gt $deadline){throw 'Manifeste trop volumineux ou delai depasse.'}
+            $memory.Write($buffer,0,$read)
+        }
+        return [Text.Encoding]::UTF8.GetString($memory.ToArray()).TrimStart([char]0xfeff)
+    }finally{if($stream){$stream.Dispose()};if($response){$response.Dispose()};$memory.Dispose()}
 }
 
 function Test-PreparationExecutionBusy {
@@ -124,15 +146,10 @@ function Start-PreparationAutoUpdate {
         # Querying GitHub itself is the Internet check: ICMP/captive portal probes
         # would give misleading results. Offline/timeout never blocks preparation.
         $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
-        $api = 'https://api.github.com/repos/' + $releaseRepository + '/releases/latest'
-        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent'='All-in-App-Updater/1' } -TimeoutSec 5 -ErrorAction Stop
-        if ($release.draft -or $release.prerelease) { return $false }
-        $name = 'update-' + $identity.Edition + '.json'
-        $assets = @($release.assets | Where-Object name -CEQ $name)
-        if ($assets.Count -ne 1 -or $assets[0].size -gt 32768) { return $false }
-        $manifestUrl = [uri]$assets[0].browser_download_url
-        if ($manifestUrl.Scheme -ne 'https' -or $manifestUrl.Host -ne 'github.com' -or -not $manifestUrl.AbsolutePath.StartsWith('/' + $releaseRepository + '/releases/download/')) { throw 'Source du manifeste incorrecte.' }
-        $envelope = (Invoke-WebRequest -UseBasicParsing -Uri $manifestUrl -TimeoutSec 5 -ErrorAction Stop).Content
+        # GitHub's latest/download route selects only official non-prereleases.
+        # It avoids unauthenticated API rate limits shared by technicians on one NAT.
+        $name='update-'+$identity.Edition+'.json'
+        $envelope=Get-PreparationUpdateEnvelope -Url ('https://github.com/'+$releaseRepository+'/releases/latest/download/'+$name)
         $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current
         if (-not $manifest) { return $false }
         Add-Type -AssemblyName System.Windows.Forms
@@ -147,14 +164,7 @@ function Start-PreparationAutoUpdate {
         if (-not $accepted) { return $false }
         # Private staging under ProgramData. Never execute a helper from a shared
         # writable TEMP directory in an elevated process.
-        $stage = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('AllInAppUpdate-' + [guid]::NewGuid().ToString('N'))
-        $acl = New-Object Security.AccessControl.DirectorySecurity
-        $acl.SetAccessRuleProtection($true,$false)
-        foreach ($sid in @('S-1-5-18','S-1-5-32-544')) {
-            $rule = New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-            $acl.AddAccessRule($rule)
-        }
-        [void][IO.Directory]::CreateDirectory($stage,$acl)
+        $stage = New-PreparationPrivateWorkspace -Prefix AllInAppUpdate
         $downloaded = Join-Path $stage 'candidate.exe'
         $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
         $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()

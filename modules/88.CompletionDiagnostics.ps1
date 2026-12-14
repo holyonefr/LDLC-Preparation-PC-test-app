@@ -72,30 +72,79 @@ public static class PreparationShellNotify {
     Write-Info 'Notification des reglages envoyee au shell ; aucun processus systeme arrete. Le layout peut necessiter une nouvelle session Windows.'
 }
 
+function New-PreparationPrivateWorkspace {
+    param([ValidatePattern('^[A-Za-z0-9-]+$')][string]$Prefix)
+    $path=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ($Prefix+'-'+[guid]::NewGuid().ToString('N'))
+    $acl=New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true,$false)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){
+        $rule=New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    return [IO.Directory]::CreateDirectory($path,$acl).FullName
+}
+
 function Get-PreparationWindowsUpdateSnapshot {
-    param([datetime]$Deadline)
-    $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
-    $session = New-Object -ComObject Microsoft.Update.Session
-    $installerBusy=[bool]$session.CreateUpdateInstaller().IsBusy
-    if ($installerBusy -or $systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=[bool]$systemInfo.RebootRequired; Busy=$installerBusy; Remaining=$(if($installerBusy){-1}else{0}) } }
-    $searcher = $session.CreateUpdateSearcher()
-    $job = $null
-    try {
-        $job = $searcher.BeginSearch("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'", $null, $null)
-        while (-not $job.IsCompleted) {
+    param([datetime]$Deadline, [switch]$UseCachedResults)
+    # WUA asynchronous BeginSearch with a null callback is not reliable through
+    # PowerShell COM automation. A separate read-only process performs Search;
+    # the parent remains cancellable and never kills a Windows system service.
+    $workspace=New-PreparationPrivateWorkspace -Prefix AllInAppWuaVerify
+    $resultPath=Join-Path $workspace 'result.json'
+    $process=$null
+    $scriptText=@'
+$ErrorActionPreference='Stop'
+$resultPath=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__RESULT__'))
+$stage='SystemInfo'
+try{
+    $systemInfo=New-Object -ComObject Microsoft.Update.SystemInfo
+    $stage='Session'
+    $session=New-Object -ComObject Microsoft.Update.Session
+    $stage='InstallerState'
+    $installer=$session.CreateUpdateInstaller()
+    $busy=[bool]$installer.IsBusy
+    $reboot=[bool]$systemInfo.RebootRequired
+    if($busy -or $reboot){$state=@{RebootRequired=$reboot;Busy=$busy;Remaining=$(if($busy){-1}else{0})}}
+    else{
+        $stage='Searcher'
+        $searcher=$session.CreateUpdateSearcher()
+        $searcher.Online=__ONLINE__
+        $stage='Search'
+        $search=$searcher.Search("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'")
+        if([int]$search.ResultCode -ne 2){throw ('Recherche Windows Update incomplete : code '+$search.ResultCode)}
+        $stage='Result'
+        $state=@{RebootRequired=[bool]$systemInfo.RebootRequired;Busy=[bool]$installer.IsBusy;Remaining=[int]$search.Updates.Count}
+    }
+    $payload=@{Success=$true;Stage=$stage;State=$state}
+}catch{
+    $failure=$_.Exception.GetBaseException()
+    $payload=@{Success=$false;Stage=$stage;Error=$failure.Message;HResult=[int]$failure.HResult}
+}
+$payload|ConvertTo-Json -Depth 5|Set-Content -LiteralPath ($resultPath+'.tmp') -Encoding UTF8
+Move-Item -LiteralPath ($resultPath+'.tmp') -Destination $resultPath -Force
+'@
+    $scriptText=$scriptText.Replace('__RESULT__',[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($resultPath))).Replace('__ONLINE__',$(if($UseCachedResults){'$false'}else{'$true'}))
+    try{
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($scriptText))
+        $exe=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $process=Start-Process -FilePath $exe -ArgumentList @('-STA','-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -PassThru -WindowStyle Hidden -ErrorAction Stop
+        while(-not $process.HasExited){
             Stop-IfRequested
-            if ([datetime]::UtcNow -ge $Deadline) { throw 'Delai de recherche Windows Update depasse.' }
-            Start-Sleep -Milliseconds 500
+            if([datetime]::UtcNow -ge $Deadline){throw 'Delai de verification Windows Update depasse ; recherche non terminee.'}
+            Start-Sleep -Milliseconds 250
         }
-        $result = $searcher.EndSearch($job)
-        if ([int]$result.ResultCode -ne 2) { throw ('Recherche Windows Update non reussie : code ' + $result.ResultCode) }
-        return [pscustomobject]@{
-            RebootRequired=[bool]$systemInfo.RebootRequired
-            Busy=([bool]$session.CreateUpdateInstaller().IsBusy)
-            Remaining=[int]$result.Updates.Count
+        Stop-IfRequested
+        if($process.ExitCode -ne 0 -or -not(Test-Path -LiteralPath $resultPath)){throw 'Le processus de verification Windows Update ne retourne aucun resultat valide.'}
+        $payload=Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8|ConvertFrom-Json
+        if(-not $payload.Success){throw [Runtime.InteropServices.COMException]::new(('Windows Update ['+$payload.Stage+'] : '+$payload.Error),[int]$payload.HResult)}
+        if($null -eq $payload.State -or [int]$payload.State.Remaining -lt -1){throw 'Etat Windows Update invalide.'}
+        return $payload.State
+    }finally{
+        if($process){
+            if(-not $process.HasExited){$process.Kill();[void]$process.WaitForExit(5000)}
+            $process.Dispose()
         }
-    } finally {
-        if ($job) { if (-not $job.IsCompleted) { $job.RequestAbort() }; $job.CleanUp() }
+        Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$PrivateKeyXmlPath,
     [Parameter(Mandatory)][string]$OutputPath,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')][string]$ReleaseRepository,
+    [string]$NativeValidationPath,
     [datetime]$ExpiresUtc = [datetime]::UtcNow.AddDays(90)
 )
 $ErrorActionPreference='Stop'
@@ -22,7 +23,15 @@ $payload=[ordered]@{
     ExpiresUtc=$ExpiresUtc.ToUniversalTime().ToString('o')
 }
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'modules/89.AutoUpdate.ps1')
-Assert-PreparationUpdateExecutable -Path $path -Edition $Edition -Repository $repos[$Edition] -Version ([version]$version)
+if($NativeValidationPath){
+    $proof=Get-Content -LiteralPath $NativeValidationPath -Raw -Encoding UTF8|ConvertFrom-Json
+    $files=@($proof.Files|Where-Object Name -CEQ ([IO.Path]::GetFileName($path)))
+    if($proof.Repository -cne $repos[$Edition] -or $proof.Commit -notmatch '^[a-f0-9]{40}$' -or $proof.NativeBuildRunId -notmatch '^\d+$' -or -not $proof.BinaryIdentityVerified -or
+        $files.Count -ne 1 -or $files[0].Sha256 -ine $payload.Sha256 -or [version]$files[0].Version -ne [version]$version){throw 'Preuve native de validation incompatible avec le binaire ou cette edition.'}
+}
+if($env:OS -eq 'Windows_NT'){
+    Assert-PreparationUpdateExecutable -Path $path -Edition $Edition -Repository $repos[$Edition] -Version ([version]$version)
+}elseif(-not $NativeValidationPath){throw 'Signature hors Windows : preuve de validation native de l identite et du SHA256 obligatoire.'}
 $bytes=[Text.Encoding]::UTF8.GetBytes(($payload|ConvertTo-Json -Compress))
 $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider
 $rsa.PersistKeyInCsp=$false

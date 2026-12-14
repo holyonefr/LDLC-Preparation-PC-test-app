@@ -21,18 +21,18 @@ try{
 param([string]$ConfigPath)
 $ErrorActionPreference='Stop'
 $c=Get-Content -LiteralPath $ConfigPath -Raw|ConvertFrom-Json
+. $c.Helpers
 . $c.Module
 $script:PreparationUpdateIdentity=$c.Identity
 $script:stagePath='';$script:protected=$false;$script:rules=@();$script:downloads=0
 function Test-LDLCRunningAsExecutable {return $true}
 function Get-LDLCEntryPointPath {return $c.Target}
 function Write-Info($Text){Write-Host $Text}
-function Invoke-RestMethod {
-    param($Uri,$Headers,$TimeoutSec,$ErrorAction)
+function Get-PreparationUpdateEnvelope {
+    param($Url)
     if($c.Case -eq 'offline'){throw 'Network unavailable fixture'}
-    return [pscustomobject]@{draft=$false;prerelease=$false;assets=@([pscustomobject]@{name='update-LDLC.json';size=$c.Envelope.Length;browser_download_url='https://github.com/holyonefr/All-in-App-Releases/releases/download/test/update-LDLC.json'})}
+    return $c.Envelope
 }
-function Invoke-WebRequest {param([switch]$UseBasicParsing,$Uri,$TimeoutSec,$ErrorAction);return [pscustomobject]@{Content=$c.Envelope}}
 function Receive-PreparationUpdateFile {
     param($Url,$Path,$ExpectedSize,$ProgressBar)
     $script:downloads++
@@ -71,7 +71,7 @@ try{$accepted=Start-PreparationAutoUpdate}finally{$script:timer.Stop();$script:t
         $signature=$rsa.SignData($bytes,'SHA256');if($case -eq 'bad-signature'){$signature[0]=$signature[0] -bxor 1}
         $envelope=@{Payload=[Convert]::ToBase64String($bytes);Signature=[Convert]::ToBase64String($signature)}|ConvertTo-Json -Compress
         $resultPath=Join-Path $directory 'result.json';$config=Join-Path $directory 'config.json'
-        @{Case=$case;Module=(Join-Path $RepositoryRoot 'modules/89.AutoUpdate.ps1');Target=$target;NewExe=$new;Envelope=$envelope;Result=$resultPath;Identity=@{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';ReleaseRepository='holyonefr/All-in-App-Releases';PublicKeyXml=$rsa.ToXmlString($false)}}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $config -Encoding UTF8
+        @{Case=$case;Helpers=(Join-Path $RepositoryRoot 'modules/88.CompletionDiagnostics.ps1');Module=(Join-Path $RepositoryRoot 'modules/89.AutoUpdate.ps1');Target=$target;NewExe=$new;Envelope=$envelope;Result=$resultPath;Identity=@{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';ReleaseRepository='holyonefr/All-in-App-Releases';PublicKeyXml=$rsa.ToXmlString($false)}}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $config -Encoding UTF8
         $child=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-STA','-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$childScript+'"'),('"'+$config+'"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $directory stdout.txt) -RedirectStandardError (Join-Path $directory stderr.txt)
         $deadline=[datetime]::UtcNow.AddSeconds(25)
         while(-not $child.HasExited -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
