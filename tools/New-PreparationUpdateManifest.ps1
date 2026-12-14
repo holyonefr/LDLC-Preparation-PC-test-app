@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Tag,
     [Parameter(Mandatory)][string]$PrivateKeyXmlPath,
     [Parameter(Mandatory)][string]$OutputPath,
-    [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')][string]$ReleaseRepository,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')][string]$ReleaseRepository,
     [datetime]$ExpiresUtc = [datetime]::UtcNow.AddDays(90)
 )
 $ErrorActionPreference='Stop'

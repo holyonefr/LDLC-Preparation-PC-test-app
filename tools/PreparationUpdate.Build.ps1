@@ -16,13 +16,22 @@ function Get-PreparationUpdateBuildIdentity {
         $key = [string]$trust.PublicKeyXml
         if ($trust.ReleaseRepository) {
             $releaseRepository = [string]$trust.ReleaseRepository
-            if ($releaseRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Depot de distribution invalide.' }
+            if ($releaseRepository -notmatch '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$') { throw 'Depot de distribution invalide.' }
         }
         if ($key) {
+            if ($key.Length -gt 8192) { throw 'Cle publique trop volumineuse.' }
+            $xml = New-Object Xml.XmlDocument
+            $xml.XmlResolver = $null
+            $xml.LoadXml($key)
+            $elements = @($xml.DocumentElement.ChildNodes | Where-Object NodeType -EQ ([Xml.XmlNodeType]::Element))
+            if ($xml.DocumentType -or $xml.DocumentElement.Name -cne 'RSAKeyValue' -or $xml.DocumentElement.NamespaceURI -or $elements.Count -ne 2 -or
+                @($elements | Where-Object { $_.Name -cnotin @('Modulus','Exponent') -or $_.NamespaceURI }).Count -gt 0 -or
+                @($elements.Name | Select-Object -Unique).Count -ne 2) { throw 'Seuls Modulus et Exponent publics sont autorises dans la cle de confiance.' }
             $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
             try {
                 $rsa.FromXmlString($key)
-                if ($rsa.KeySize -lt 3072 -or $key -match '<(?:D|P|Q|DP|DQ|InverseQ)>') { throw 'Cle publique RSA 3072 bits minimum requise ; aucune cle privee dans le depot.' }
+                if ($rsa.KeySize -lt 3072) { throw 'Cle publique RSA 3072 bits minimum requise ; aucune cle privee dans le depot.' }
+                $key = $rsa.ToXmlString($false)
             } finally { $rsa.Dispose() }
         }
     }

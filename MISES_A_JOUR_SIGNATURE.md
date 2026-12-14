@@ -1,5 +1,7 @@
 # Signature et distribution All in App
 
+Le dépôt public de distribution est [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases). Le propriétaire l’a créé après le refus de création par la connexion ; les droits de publication et le README ont ensuite été vérifiés. Aucun EXE ni manifeste non signé n’y est publié.
+
 Le candidat ne contient aucune clé privée. La clé publique vide désactive les mises à jour. La première installation du nouvel EXE validé sur chaque clé USB reste manuelle ; les anciennes versions ne possèdent pas de programme de mise à jour.
 
 ## Préparer la confiance sur un poste de publication maîtrisé
@@ -22,14 +24,14 @@ Dans CHAQUE dépôt, remplir `sync/update-trust.json` :
 ```json
 {
   "SchemaVersion": 1,
-  "ReleaseRepository": "holyonefr/DEPOT-DE-DISTRIBUTION-A-CHOISIR",
+  "ReleaseRepository": "holyonefr/All-in-App-Releases",
   "PublicKeyXml": "<RSAKeyValue>...uniquement Modulus et Exponent...</RSAKeyValue>"
 }
 ```
 
 Le dépôt de distribution peut être distinct des sources privées. Un dépôt public expose ses EXE et manifestes, pas les sources privées. Aucun jeton GitHub ne doit être embarqué. Pour une distribution privée, prévoir une authentification des techniciens et un canal autorisé ; le candidat ne prétend pas résoudre cette authentification.
 
-Le build embarque l’identité source et l’édition à partir du dépôt Git exact. La configuration USB n’est jamais utilisée comme racine de confiance. LDLC, NUMERIKS, ADDON et BETA sont distincts, même sur un dépôt de distribution commun. La bêta ne remplace jamais LDLC. Les paramètres, fonds, logos et configurations métier restent locaux.
+Le build embarque l’identité source et l’édition à partir du dépôt Git exact. Le manifeste ne suffit pas : le signataire et le helper vérifient aussi la version et l’identité interne de l’EXE avant de l’exécuter (métadonnées d’assembly LDLC/NUMERIKS/BETA et produit ADDON distinct). La clé embarquée est réexportée en XML public canonique ; les paramètres privés sont refusés. La configuration USB n’est jamais utilisée comme racine de confiance. LDLC, NUMERIKS, ADDON et BETA sont distincts, même sur un dépôt de distribution commun. La bêta ne remplace jamais LDLC. Les paramètres, fonds, logos et configurations métier restent locaux.
 
 ## Publier une version après validation
 
@@ -40,7 +42,7 @@ Le build embarque l’identité source et l’édition à partir du dépôt Git 
 ./tools/New-PreparationUpdateManifest.ps1 `
   -Executable ./dist/LDLCPreparationPC.exe `
   -Edition LDLC -Tag v2.7.0 `
-  -ReleaseRepository holyonefr/DEPOT-DE-DISTRIBUTION-A-CHOISIR `
+  -ReleaseRepository holyonefr/All-in-App-Releases `
   -PrivateKeyXmlPath X:\PublicationPrivee\update-private.xml `
   -OutputPath ./dist/update-LDLC.json
 ```
