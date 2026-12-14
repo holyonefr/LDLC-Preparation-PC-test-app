@@ -45,22 +45,40 @@ function Receive-PreparationUpdateFile {
     if($ProgressBar){$ProgressBar.Value=100;[Windows.Forms.Application]::DoEvents()}
 }
 Add-Type -AssemblyName System.Windows.Forms
-$script:clickedName='';$script:driverError=''
-$script:timer=New-Object Windows.Forms.Timer
-$script:timer.Interval=100
-$script:timer.Add_Tick({
-    foreach($form in @([Windows.Forms.Application]::OpenForms)){
-        if($form.Text -ne 'Mise a jour All in App'){continue}
-        try{
-            $choice=if($c.Case -eq 'later'){'Plus tard'}else{'Mettre a jour maintenant'}
-            $button=@($form.Controls|Where-Object {$_ -is [Windows.Forms.Button] -and $_.Text -eq $choice})|Select-Object -First 1
-            if($button){$script:clickedName=$choice;$script:timer.Stop();$button.PerformClick()}
-        }catch{$script:driverError=$_.Exception.Message;$script:timer.Stop();$form.Close()}
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Windows.Forms;
+public static class UpdateStartupDriver {
+    private static Timer timer;
+    private static string choice;
+    public static string Clicked = "";
+    public static string Error = "";
+    public static void Start(string target) {
+        choice=target; timer=new Timer(); timer.Interval=100;
+        timer.Tick += delegate {
+            var forms=new List<Form>();
+            foreach(Form f in Application.OpenForms) forms.Add(f);
+            foreach(Form f in forms) {
+                if(f.Text!="Mise a jour All in App") continue;
+                try {
+                    foreach(Control control in f.Controls) {
+                        Button button=control as Button;
+                        if(button!=null && button.Text==choice) {
+                            timer.Stop(); Clicked=choice; button.PerformClick(); return;
+                        }
+                    }
+                } catch(Exception ex) { Error=ex.Message;timer.Stop();f.Close(); }
+            }
+        };
+        timer.Start();
     }
-})
-if($c.Case -in @('later','tamper','now')){$script:timer.Start()}
-try{$accepted=Start-PreparationAutoUpdate}finally{$script:timer.Stop();$script:timer.Dispose()}
-@{Clicked=$script:clickedName;DriverError=$script:driverError;Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
+    public static void Stop() {if(timer!=null){timer.Stop();timer.Dispose();}}
+}
+"@
+if($c.Case -in @('later','tamper','now')){[UpdateStartupDriver]::Start($(if($c.Case -eq 'later'){'Plus tard'}else{'Mettre a jour maintenant'}))}
+try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
+@{Clicked=[UpdateStartupDriver]::Clicked;DriverError=[UpdateStartupDriver]::Error;Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
 '@,(New-Object Text.UTF8Encoding($true)))
     foreach($case in @('later','offline','bad-signature','wrong-edition','tamper','now')){
         $directory=Join-Path $root $case;[void](New-Item -ItemType Directory -Path $directory)
@@ -73,10 +91,16 @@ try{$accepted=Start-PreparationAutoUpdate}finally{$script:timer.Stop();$script:t
         $resultPath=Join-Path $directory 'result.json';$config=Join-Path $directory 'config.json'
         @{Case=$case;Helpers=(Join-Path $RepositoryRoot 'modules/88.CompletionDiagnostics.ps1');Module=(Join-Path $RepositoryRoot 'modules/89.AutoUpdate.ps1');Target=$target;NewExe=$new;Envelope=$envelope;Result=$resultPath;Identity=@{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';ReleaseRepository='holyonefr/All-in-App-Releases';PublicKeyXml=$rsa.ToXmlString($false)}}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $config -Encoding UTF8
         $child=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-STA','-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$childScript+'"'),('"'+$config+'"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $directory stdout.txt) -RedirectStandardError (Join-Path $directory stderr.txt)
+        [void]$child.Handle
         $deadline=[datetime]::UtcNow.AddSeconds(25)
         while(-not $child.HasExited -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
         if(-not $child.HasExited){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : startup child did not exit. $detail"}
-        if($child.ExitCode -ne 0 -or -not(Test-Path -LiteralPath $resultPath)){throw "$case : startup child failed"}
+        $child.WaitForExit()
+        if($child.ExitCode -ne 0 -or -not(Test-Path -LiteralPath $resultPath)){
+            $detail=@{Case=$case;ExitCode=$child.ExitCode;ResultExists=(Test-Path -LiteralPath $resultPath);Stdout=(Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw);Stderr=(Get-Content -LiteralPath (Join-Path $directory stderr.txt) -Raw)}|ConvertTo-Json -Compress
+            Write-Host ('::notice title=Updater test child diagnostic::'+$detail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A'))
+            throw "$case : startup child failed. $detail"
+        }
         $result=Get-Content -LiteralPath $resultPath -Raw|ConvertFrom-Json
         if([bool]$result.Accepted -ne ($case -eq 'now')){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : unexpected update decision. $detail"}
         $expectedClick=if($case -eq 'later'){'Plus tard'}elseif($case -in @('tamper','now')){'Mettre a jour maintenant'}else{''}

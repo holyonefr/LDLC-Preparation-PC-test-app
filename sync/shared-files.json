@@ -147,7 +147,8 @@
     "tools/Test-PreparationUpdateBuild.ps1",
     "tools/Test-PreparationUpdateStartupNative.ps1",
     "tools/Test-PreparationWuaApiNative.ps1",
-    "tools/Test-PreparationUsbFilesystemsNative.ps1"
+    "tools/Test-PreparationUsbFilesystemsNative.ps1",
+    "tools/Test-PreparationPublicExecutableNative.ps1"
   ],
   "ProtectedPaths": [
     "assets/**",

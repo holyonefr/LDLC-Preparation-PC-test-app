@@ -8,6 +8,7 @@ param(
     [Parameter(Mandatory)][string]$OutputPath,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')][string]$ReleaseRepository,
     [string]$NativeValidationPath,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]*\.exe$')][string]$AssetName,
     [datetime]$ExpiresUtc = [datetime]::UtcNow.AddDays(90)
 )
 $ErrorActionPreference='Stop'
@@ -16,9 +17,10 @@ if (-not $ReleaseRepository) { $ReleaseRepository=$repos[$Edition] }
 $path=(Resolve-Path -LiteralPath $Executable).Path
 $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion
 if (-not $version -or [version]$version -le [version]'0.0.0.0') { throw 'Version EXE invalide.' }
+if (-not $AssetName) { $AssetName=[IO.Path]::GetFileName($path) }
 $payload=[ordered]@{
     SchemaVersion=1;Edition=$Edition;Repository=$repos[$Edition];Version=$version
-    Url=('https://github.com/'+$ReleaseRepository+'/releases/download/'+[uri]::EscapeDataString($Tag)+'/'+[uri]::EscapeDataString([IO.Path]::GetFileName($path)))
+    Url=('https://github.com/'+$ReleaseRepository+'/releases/download/'+[uri]::EscapeDataString($Tag)+'/'+[uri]::EscapeDataString($AssetName))
     Size=(Get-Item -LiteralPath $path).Length;Sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     ExpiresUtc=$ExpiresUtc.ToUniversalTime().ToString('o')
 }

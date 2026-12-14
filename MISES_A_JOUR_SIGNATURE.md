@@ -1,58 +1,57 @@
 # Signature et distribution All in App
 
-Le dépôt public de distribution est [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases). Le README et les droits de publication ont été vérifiés. Aucun EXE ni manifeste non signé n’y est publié.
+Le dépôt public [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases) contient la distribution, sans sources applicatives ni clé privée. La clé publique officielle RSA 3072 bits est intégrée aux quatre profils `sync/update-trust.json`. Elle a été créée le 14 décembre 2026 à la demande du propriétaire.
 
-Le candidat ne contient aucune clé privée. La clé publique vide désactive les mises à jour. La première installation du nouvel EXE validé sur chaque clé USB reste manuelle ; les anciennes versions ne possèdent pas de programme de mise à jour.
+Empreinte SHA-256 SPKI : `AEF8CD4107E0E5E9E30F21DE20DF1CA41E5107BE7B55E90EAC7200BC5F47C4D1`.
 
-## Préparer la confiance sur un poste de publication maîtrisé
+La clé privée est conservée hors Git dans un dossier protégé ; une sauvegarde PKCS8 chiffrée et une copie XML privée sont fournies séparément au propriétaire. **Récupérer cette sauvegarde et conserver le même signataire pour les prochaines versions.** Ne jamais ajouter la clé privée, son mot de passe ou des paramètres de technicien aux dépôts, aux releases ou aux clés USB d’exploitation. Le build refuse les paramètres RSA privés et embarque uniquement un XML public canonique.
 
-Créer une clé RSA de 3072 bits minimum, hors de tous les dépôts, sur un support chiffré conservé hors ligne. Exemple Windows PowerShell, dans un répertoire privé dont les droits sont déjà restreints au responsable de publication :
+## Première installation
 
-```powershell
-$rsa = New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
-$rsa.PersistKeyInCsp = $false
-try {
-    [IO.File]::WriteAllText('X:\PublicationPrivee\update-private.xml', $rsa.ToXmlString($true))
-    [IO.File]::WriteAllText('X:\PublicationPrivee\update-public.xml', $rsa.ToXmlString($false))
-} finally { $rsa.Dispose() }
-```
+Les anciennes applications dépourvues du composant de mise à jour et de cette clé publique doivent recevoir une première fois le nouvel EXE validé. Ce déploiement initial est nécessaire ; les versions suivantes sont proposées automatiquement au démarrage.
 
-Ne jamais commiter `update-private.xml`, le mettre dans une release, l’envoyer dans le chat, ni le copier sur les clés des techniciens. Son vol permettrait de signer des mises à jour malveillantes. Garder une sauvegarde chiffrée hors ligne. La clé de test créée en mémoire par les tests n’est pas une clé de publication.
+Chaque édition conserve son identité, ses boutiques, ses paramètres et son catalogue. Le dépôt source et l’édition sont embarqués à partir du dépôt Git exact. La configuration USB n’est jamais une racine de confiance. LDLC, NUMERIKS, ADDON et BETA sont distincts, y compris lorsque LDLC et la bêta utilisent le même nom interne.
 
-Dans CHAQUE dépôt, remplir `sync/update-trust.json` :
+Les noms publics sont donc uniques :
 
-```json
-{
-  "SchemaVersion": 1,
-  "ReleaseRepository": "holyonefr/All-in-App-Releases",
-  "PublicKeyXml": "<RSAKeyValue>...uniquement Modulus et Exponent...</RSAKeyValue>"
-}
-```
+| Édition | EXE public | Manifeste |
+|---|---|---|
+| LDLC | AllInApp-LDLC-2.7.0.exe | update-LDLC.json |
+| Numerik’s | AllInApp-NUMERIKS-2.7.0.exe | update-NUMERIKS.json |
+| ADDON | AllInApp-ADDON-2.7.0.exe | update-ADDON.json |
+| Bêta | AllInApp-BETA-2.7.0.exe | update-BETA.json |
 
-Le dépôt de distribution peut être distinct des sources privées. Un dépôt public expose ses EXE et manifestes, pas les sources privées. Aucun jeton GitHub ne doit être embarqué. Pour une distribution privée, prévoir une authentification des techniciens et un canal autorisé ; le candidat ne prétend pas résoudre cette authentification.
+Le programme remplace son propre chemin d’exécution, même si le technicien l’a renommé. Il conserve les fichiers de paramètres. Un test natif vérifie le lancement du binaire renommé sans fichier de configuration compagnon.
 
-Le build embarque l’identité source et l’édition à partir du dépôt Git exact. Le manifeste ne suffit pas : le signataire et le helper vérifient aussi la version et l’identité interne de l’EXE avant de l’exécuter (métadonnées d’assembly LDLC/NUMERIKS/BETA et produit ADDON distinct). La clé embarquée est réexportée en XML public canonique ; les paramètres privés sont refusés. La configuration USB n’est jamais utilisée comme racine de confiance. LDLC, NUMERIKS, ADDON et BETA sont distincts, même sur un dépôt de distribution commun. La bêta ne remplace jamais LDLC. Les paramètres, fonds, logos et configurations métier restent locaux.
+## Publier une version validée
 
-## Publier une version après validation
-
-1. Compiler séparément les quatre éditions sous Windows, tester chaque EXE et conserver ses preuves et empreintes. Le candidat actuel est 2.7.0.0. Une prochaine version doit être strictement supérieure.
-2. Sur le poste de publication, signer les manifestes des EXE réellement validés. Exemple LDLC :
+1. Incrémenter `sync/core-version.json`, compiler séparément les quatre éditions sous Windows, exécuter les vérifications et conserver les preuves et SHA256. Une version suivante doit être strictement supérieure à celle installée.
+2. Copier chaque EXE validé vers son nom public unique, sans changer ses octets. Signer le manifeste depuis le fichier original validé. Exemple Windows PowerShell, avec la clé privée sauvegardée sur un emplacement privé :
 
 ```powershell
 ./tools/New-PreparationUpdateManifest.ps1 `
   -Executable ./dist/LDLCPreparationPC.exe `
   -Edition LDLC -Tag v2.7.0 `
   -ReleaseRepository holyonefr/All-in-App-Releases `
-  -PrivateKeyXmlPath X:\PublicationPrivee\update-private.xml `
+  -AssetName AllInApp-LDLC-2.7.0.exe `
+  -PrivateKeyXmlPath X:\PublicationPrivee\All-in-App-signing-private.xml `
   -OutputPath ./dist/update-LDLC.json
 ```
 
-3. Faire de même avec NUMERIKS, ADDON et BETA, et les noms `update-NUMERIKS.json`, `update-ADDON.json`, `update-BETA.json`. Chaque manifeste inclut le dépôt source, l’édition, la version lue dans l’EXE, l’URL exacte, la taille et le SHA256 ; son enveloppe RSA SHA256 signe les octets UTF8 exacts. L’expiration est de 90 jours par défaut, configurable à la signature. Prévoir son renouvellement si une ancienne version doit encore rejoindre la version courante.
-4. Créer une GitHub Release officielle non brouillon, non prerelease, avec le tag indiqué, les EXE et les quatre manifestes. Le candidat consulte la dernière release officielle ; garder les assets de chaque édition dans cette release. Ne jamais téléverser la clé privée. Publier uniquement après accord de livraison et validation réelle.
-5. Tester avec une ancienne version dotée du composant et de la clé publique, puis avec la version courante, hors connexion, manifeste altéré, mauvaise édition, clé USB verrouillée et restauration. Les tests de signature et le helper natif ne remplacent pas ces essais de distribution et de support amovible.
+3. Faire de même avec NUMERIKS, ADDON et BETA. Le signataire vérifie la version et l’identité interne du binaire : métadonnées d’assembly LDLC/NUMERIKS/BETA et produit ADDON distinct. Hors Windows, `-NativeValidationPath` est obligatoire : preuve de compilation Windows liée au dépôt, commit, run, identité et SHA256 exact du fichier. Ne fournir que la preuve vérifiée du workflow officiel.
+4. Créer une GitHub Release officielle non brouillon, non prerelease, avec le tag indiqué, les quatre EXE publics et les quatre manifestes. Garder les assets de chaque édition dans la dernière release. Ne jamais téléverser la clé privée. Une release candidate ne constitue pas une livraison stable validée.
+5. Tester une ancienne version équipée du composant et de la clé publique, la version courante, le mode hors connexion, une mauvaise édition, une signature altérée et les cas de restauration.
 
-Le téléchargement est limité en taille et en durée ; les erreurs réseau permettent de continuer sans mise à jour. Après accord, le helper attend la fermeture du parent et reprend le mutex de préparation. Il vérifie les empreintes, exécute le `-SelfTest` contractuel du nouveau binaire, copie sur le volume cible, sauvegarde puis remplace l’EXE, vérifie et relance. Les échecs de remplacement restaurent la sauvegarde. Un échec de démarrage détecté immédiatement permet aussi la restauration si aucune autre instance n’a démarré. Une panne plus tardive reste à diagnostiquer ; la sauvegarde unique `.backup-*` est conservée.
+Le manifeste contient le dépôt source, l’édition, la version réelle de l’EXE, l’URL exacte, sa taille et son SHA256. Son enveloppe RSA SHA256 signe les octets UTF8 exacts du payload. Son expiration est de 90 jours par défaut, configurable à la signature ; renouveler le manifeste signé si de très anciennes versions doivent encore rejoindre la version courante.
 
-Sur FAT/exFAT les renommages ne forment pas une transaction résistante à une coupure physique. Ne pas retirer la clé pendant l’opération. Tester le matériel réel, l’espace libre, les droits et l’antivirus. Le candidat ne modifie que l’EXE : si une future version exige une nouvelle configuration runtime ou des fichiers annexes, faire évoluer et valider le contrat de paquet avant de la publier.
+## Fonctionnement et limites
 
-Une rotation de clé exige une migration de confiance validée ; ne pas remplacer simplement la clé de signature côté serveur en supposant que les anciennes applications lui feront confiance.
+Le client utilise la route GitHub `releases/latest/download/update-EDITION.json`, qui sélectionne la dernière release officielle. Aucun jeton ni appel à l’API GitHub limitée à 60 requêtes anonymes par heure n’est nécessaire. La lecture du manifeste est bornée en taille et en durée. Une erreur réseau permet de continuer normalement sans mise à jour.
+
+Après accord, le téléchargement affiche sa progression. Le helper PowerShell indépendant attend la fin du parent et reprend les verrous d’interface et de préparation. Le worker conserve un verrou machine pendant son travail, même si l’interface se ferme anormalement. Le helper vérifie l’empreinte et l’identité interne, exécute le `-SelfTest` contractuel, copie sur le volume cible, force l’écriture du fichier, vérifie, sauvegarde puis remplace l’EXE et relance. Les échecs de remplacement restaurent la sauvegarde. Un échec de démarrage détecté immédiatement permet aussi la restauration si aucune autre instance n’a démarré. Une panne plus tardive reste à diagnostiquer ; la sauvegarde unique `.backup-*` est conservée.
+
+Les tests natifs couvrent les vrais boutons et processus avec des réponses GitHub simulées, la signature, la mauvaise édition, les paramètres, les verrous et les échecs d’écriture. Les supports FAT32/exFAT/NTFS sont testés sur des volumes VHDX dédiés ; ils ne sont pas des clés physiques.
+
+Sur FAT/exFAT, les renommages ne forment pas une transaction résistante à une coupure physique. Ne pas retirer la clé pendant l’opération. Le composant ne modifie que l’EXE : si une future version exige une nouvelle configuration runtime ou des fichiers annexes, faire évoluer et valider le contrat de paquet avant de la publier.
+
+Une rotation de clé exige une migration de confiance validée ; ne pas créer une nouvelle autorité à chaque release.

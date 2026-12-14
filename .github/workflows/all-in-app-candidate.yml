@@ -36,7 +36,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force artifacts/candidate-tests | Out-Null
-          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationUsbFilesystemsNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
             $env:LDLC_TELEMETRY_DISABLED=if($test -eq 'Test-LDLCTelemetryStatus'){'0'}else{'1'}
             $ErrorActionPreference='Continue'
             & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput
@@ -76,6 +76,7 @@ jobs:
           $files=@(Get-ChildItem dist/*.exe | ForEach-Object { @{Name=$_.Name;Version=$_.VersionInfo.FileVersion;Sha256=(Get-FileHash -LiteralPath $_.FullName).Hash} })
           @{Commit=(git rev-parse HEAD);NativeBuildRunId=$env:GITHUB_RUN_ID;Repository=$env:GITHUB_REPOSITORY;Files=$files;CandidateTests=@(Get-ChildItem artifacts/candidate-tests/*.log | ForEach-Object BaseName);BinaryIdentityVerified=$true;UpdateTrustConfigured=[bool]$identity.PublicKeyXml;ReleaseRepository=$identity.ReleaseRepository;Scope='Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation or production dashboard writes'} | ConvertTo-Json -Depth 6 | Set-Content artifacts/candidate-validation.json -Encoding UTF8
       - name: Preserve validated EXEs on the candidate branch only
+        if: github.ref_name == 'codex/all-in-app-update-20261214'
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
