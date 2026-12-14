@@ -593,6 +593,9 @@ function Write-Ok {
 
 function Write-Warn {
     param([string]$Text)
+    if ($script:PreparationStartedAt) {
+        if (-not (Get-Command Test-LDLCTelemetryInformationalWarningMessage -ErrorAction SilentlyContinue) -or -not (Test-LDLCTelemetryInformationalWarningMessage -Message $Text)) { $script:PreparationWarnings++ }
+    }
     Write-Host "[ATTENTION] $Text" -ForegroundColor Yellow
     Write-LDLCLocalLog -Level 'WARN' -Text $Text
     if (Get-Command Add-LDLCTelemetryEvent -ErrorAction SilentlyContinue) {
@@ -608,6 +611,7 @@ function Write-Info {
 
 function Write-Err {
     param([string]$Text)
+    if ($script:PreparationStartedAt) { $script:PreparationErrors++ }
     Write-Host "[ERREUR] $Text" -ForegroundColor Red
     Write-LDLCLocalLog -Level 'ERROR' -Text $Text
     if (Get-Command Add-LDLCTelemetryEvent -ErrorAction SilentlyContinue) {
@@ -1159,7 +1163,7 @@ function Restore-PowerSettings {
 # They are intentionally embedded so the compiled exe can report issues from any PC.
 $script:LDLCTelemetryEndpointUrl = 'https://script.google.com/macros/s/AKfycbwYe2r5-y8HeyfLjslbq7wI2BdFH0sj7TLJQSiUyeRdt_z7yytyTKsPQPPcT0HUcAci3g/exec'
 $script:LDLCTelemetryApiKey = 'LDLC-PrepTool-2026-ea2653c3d8f94cad9bbe4a2fa6fe8e18'
-$script:LDLCTelemetryToolVersion = '2.6.21'
+$script:LDLCTelemetryToolVersion = '2.7.0'
 $script:LDLCTelemetrySource = 'LDLCPreparationPC'
 $script:LDLCTelemetryApplicationSource = 'LDLC_PREPARATION_PC'
 $script:LDLCTelemetryEdition = 'LDLC'
@@ -1630,6 +1634,8 @@ function Test-LDLCTelemetryReportableMessage {
     if ($Message -match 'LDLC_STOP_REQUESTED') {
         return $false
     }
+
+    if ($Severity -eq 'warning' -and $Message -match '^(SystemSettings\.exe a plante|Diagnostic des evenements Windows indisponible)') { return $true }
 
     if ($Severity -in @('error', 'critical')) {
         return $true
@@ -9235,12 +9241,7 @@ function Set-LDLCTaskbarOptionsWithRegistry {
 
     if ($changed) {
         try {
-            Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 800
-            Start-Process explorer
-            Start-Sleep -Milliseconds 1400
-            Close-LDLCExplorerFileWindows
-            Write-Info "[TASKBAR] Explorer relance pour appliquer les options."
+            Send-PreparationShellRefresh
         }
         catch {
             Write-Warn "[TASKBAR] Relance Explorer impossible : $($_.Exception.Message)"
@@ -9351,7 +9352,7 @@ function Invoke-LDLCChromeTaskbarPinBeforeWindowsUpdate {
 # endregion Module: 70.DefaultApps.ps1
 # Historical Chrome taskbar preparation, restored at the user's request.
 # Reference: LDLC 32034cc^ / 3aec296, Invoke-LDLCChromeTaskbarPinBeforeWindowsUpdate.
-# Write the Append layout and refresh Explorer; no UIA menu or pin-confirmation timeout.
+# Write the Append layout and notify the shell without killing Explorer.
 # A prepared layout is not proof that Windows displayed the pin on every device.
 function Invoke-LDLCChromeTaskbarPin {
     param(
@@ -9404,13 +9405,7 @@ function Invoke-LDLCChromeTaskbarPin {
 
     try {
         Stop-IfRequested
-        Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 1000
-        Start-Process explorer
-        Start-Sleep -Milliseconds 1800
-        Stop-IfRequested
-        Close-LDLCExplorerFileWindows
-        Write-Info "Relance Explorer effectuee sans fenetre Accueil."
+        Send-PreparationShellRefresh
     }
     catch {
         if (Test-LDLCStopRequestError $_) { throw }
@@ -10967,6 +10962,143 @@ function Invoke-LDLCVendorUtility {
         return [pscustomobject]@{Status='failed';Reason=$_.Exception.Message;Installed=$false;InstallerShortcut=''}
     }
 }
+# Shared completion checks. Event data is evidence, never inferred from an address.
+function Start-PreparationCompletionTracking {
+    $script:PreparationStartedAt = Get-Date
+    $script:PreparationErrors = 0
+    $script:PreparationWarnings = 0
+    $script:PreparationChecksPerformed = $false
+}
+
+function Get-PreparationSettingsCrash {
+    param([datetime]$Since)
+    try { $events = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=$Since } -ErrorAction Stop) }
+    catch { if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') { return }; throw }
+    foreach ($event in $events) {
+        [xml]$xml = $event.ToXml()
+        $data = @{}
+        foreach ($item in $xml.Event.EventData.Data) { if ($item.Name) { $data[[string]$item.Name] = [string]$item.'#text' } }
+        # Application Error uses AppName; WER uses P1. Do not match the free text
+        # message (which can mention Settings as an unrelated path).
+        $app = if ($data.ContainsKey('AppName')) { $data.AppName } else { $data.P1 }
+        if ([IO.Path]::GetFileName([string]$app) -ine 'SystemSettings.exe') { continue }
+        [pscustomobject]@{
+            TimeCreated=$event.TimeCreated; RecordId=$event.RecordId; EventId=$event.Id
+            Provider=$event.ProviderName; Application=$app; ApplicationVersion=$(if ($data.AppVersion) {$data.AppVersion} else {$data.P2})
+            Module=$(if ($data.ModuleName) {$data.ModuleName} else {$data.P4}); ModuleVersion=$(if ($data.ModuleVersion) {$data.ModuleVersion} else {$data.P5})
+            ExceptionCode=$(if ($data.ExceptionCode) {$data.ExceptionCode} else {$data.P7}); FaultingOffset=$(if ($data.FaultingOffset) {$data.FaultingOffset} else {$data.P8})
+            ProcessId=$data.ProcessId; ReportId=$(if ($data.IntegratorReportId) {$data.IntegratorReportId} else {$data.ReportId})
+            Data=$data
+        }
+    }
+}
+
+function Complete-PreparationChecks {
+    $script:PreparationChecksPerformed = $true
+    Write-ProgressFile 98 'Verification des resultats et des incidents Windows...' -IgnoreStopRequest
+    try {
+        $crashes = @(Get-PreparationSettingsCrash -Since $script:PreparationStartedAt)
+        $report = [ordered]@{ StartedAt=$script:PreparationStartedAt; CheckedAt=(Get-Date); Crashes=$crashes }
+        $path = Join-Path (Get-LDLCRuntimeRoot) ('Settings-diagnostic-' + $script:PreparationStartedAt.ToString('yyyyMMdd-HHmmss') + '.json')
+        $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8 -ErrorAction Stop
+        if ($crashes.Count) {
+            # A temporal correlation alone does not establish a cause or an essential
+            # failure. Failed required operations are recorded separately as errors.
+            Write-Warn ('SystemSettings.exe a plante pendant la preparation. Rapport : ' + $path)
+        }
+    } catch {
+        # No matching events is normal (Get-WinEvent NoMatchingEventsFound).
+        if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') {
+            Write-Warn ('Diagnostic des evenements Windows indisponible : ' + $_.Exception.Message)
+        }
+    }
+    if ($script:PreparationErrors -gt 0) { return 'failed' }
+    if ($script:PreparationWarnings -gt 0) { return 'warning' }
+    return 'success'
+}
+
+function Send-PreparationShellRefresh {
+    # Notify the existing shell, without killing Explorer or any Settings host.
+    if (-not ('PreparationShellNotify' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class PreparationShellNotify {
+    [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint e, uint f, IntPtr a, IntPtr b);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr w, uint m, IntPtr p, string s, uint flags, uint timeout, out IntPtr result);
+}
+'@
+    }
+    $result = [IntPtr]::Zero
+    [void][PreparationShellNotify]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, 'TraySettings', 2, 2000, [ref]$result)
+    [PreparationShellNotify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+    Write-Info 'Notification des reglages envoyee au shell ; aucun processus systeme arrete. Le layout peut necessiter une nouvelle session Windows.'
+}
+
+function Get-PreparationWindowsUpdateSnapshot {
+    param([datetime]$Deadline)
+    $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
+    $session = New-Object -ComObject Microsoft.Update.Session
+    if ($systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=$true; Busy=[bool]$session.CreateUpdateInstaller().IsBusy; Remaining=0 } }
+    $searcher = $session.CreateUpdateSearcher()
+    $job = $null
+    try {
+        $job = $searcher.BeginSearch("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'", $null, $null)
+        while (-not $job.IsCompleted) {
+            Stop-IfRequested
+            if ([datetime]::UtcNow -ge $Deadline) { throw 'Delai de recherche Windows Update depasse.' }
+            Start-Sleep -Milliseconds 500
+        }
+        $result = $searcher.EndSearch($job)
+        if ([int]$result.ResultCode -ne 2) { throw ('Recherche Windows Update non reussie : code ' + $result.ResultCode) }
+        return [pscustomobject]@{
+            RebootRequired=[bool]$systemInfo.RebootRequired
+            Busy=([bool]$session.CreateUpdateInstaller().IsBusy)
+            Remaining=[int]$result.Updates.Count
+        }
+    } finally {
+        if ($job) { if (-not $job.IsCompleted) { $job.RequestAbort() }; $job.CleanUp() }
+    }
+}
+
+function Wait-PreparationWindowsUpdateCompletion {
+    param([ValidateRange(1,7200)][int]$TimeoutSeconds=1800, [ValidateRange(1,30000)][int]$PollMilliseconds=10000)
+    # Observe the existing native update request. Never start a competing installer,
+    # kill Windows Update, reboot, or turn a mere command submission into success.
+    $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $confirmedEmpty=0
+    while ([datetime]::UtcNow -lt $deadline) {
+        Stop-IfRequested
+        $state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline
+        if ($state.RebootRequired -and -not $state.Busy) {
+            $script:PendingReboot=$true
+            Write-Warn 'Windows Update : redemarrage requis ; verification finale des mises a jour a reprendre apres redemarrage.'
+            return
+        }
+        if (-not $state.Busy -and $state.Remaining -eq 0) { $confirmedEmpty++ } else { $confirmedEmpty=0 }
+        if ($confirmedEmpty -ge 2) { Write-Info 'Windows Update : aucune mise a jour logicielle obligatoire restante, installation inactive.'; return }
+        Write-ProgressFile 98 ('Verification Windows Update : ' + $state.Remaining + ' mise(s) a jour restante(s), installation active=' + $state.Busy)
+        Start-Sleep -Milliseconds $PollMilliseconds
+    }
+    throw 'Windows Update non termine dans le delai de verification (30 minutes par defaut). Preparation non validee ; les services Windows continuent normalement.'
+}
+
+function Confirm-PreparationDefaultApplications {
+    param([ValidateSet('Chrome','Adobe')][string[]]$Applications=@('Chrome','Adobe'))
+    foreach ($application in $Applications) {
+        Stop-IfRequested
+        try {
+            $state=Get-LDLCDefaultAppState -Application $application
+            if ($state.Confirmed) { Write-Info ('[FINAL-CHECK] '+$application+' : associations effectives confirmees par Windows.'); continue }
+            $details=@($state.Associations | ForEach-Object { $_.Association+'='+$_.ProgId+' ['+$_.Executable+'] '+$_.Error }) -join '; '
+            Write-Warn ('[FINAL-CHECK] '+$application+' : associations effectives non confirmees en fin de preparation. '+$details)
+        } catch {
+            if (Test-LDLCStopRequestError $_) { throw }
+            Write-Warn ('[FINAL-CHECK] '+$application+' : verification finale impossible. '+$_.Exception.Message)
+        }
+    }
+}
 # region Module: 90.Workflow.ps1
 # Main preparation workflow.
 
@@ -11320,6 +11452,7 @@ function Invoke-LDLCSecurityCleanupIsolated {
 }
 
 function Invoke-LDLCPreparation {
+    Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
     $wuLaunch = $null
@@ -11505,12 +11638,16 @@ function Invoke-LDLCPreparation {
             Write-Warn "Preparation terminee. Un redemarrage est requis."
         }
         else {
-            Write-Ok "Preparation terminee."
+            Write-Info "Operations executees ; verification finale en cours."
         }
-        # Windows gere desormais la suite des mises a jour. Seul le declenchement
-        # est notre responsabilite ; les autres erreurs restent traitees par le suivi.
+        # La demande native reste asynchrone pendant les installations ; la fin
+        # est controlee via WUA avant toute validation finale.
         $script:LDLCWorkflowStatus = if ($wuLaunch -and $wuLaunch.Started) { 'success' } else { 'failed' }
-        $script:LDLCWorkflowCompleted = $true
+        if ($script:LDLCWorkflowStatus -ne 'failed') { Wait-PreparationWindowsUpdateCompletion }
+        Confirm-PreparationDefaultApplications -Applications @('Chrome','Adobe')
+        $checkedStatus = Complete-PreparationChecks
+        if ($script:LDLCWorkflowStatus -ne 'failed') { $script:LDLCWorkflowStatus = $checkedStatus }
+        $script:LDLCWorkflowCompleted = ($script:LDLCWorkflowStatus -in @('success','warning'))
     }
     catch {
         if (Test-LDLCStopRequestError $_) {
@@ -11533,6 +11670,13 @@ function Invoke-LDLCPreparation {
         catch {
             Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
         }
+        if (-not $script:PreparationChecksPerformed) {
+            try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
+        }
+        if ($script:LDLCWorkflowStatus -in @('success','warning')) {
+            if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
+            elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
+        }
         if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
             Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
             if (Test-LDLCTelemetryDisabled) {
@@ -11544,6 +11688,225 @@ function Invoke-LDLCPreparation {
 }
 
 # endregion Module: 90.Workflow.ps1
+# Shared updater. Identity and trust are embedded at build time, never read from USB.
+$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('eyJFZGl0aW9uIjoiQkVUQSIsIlJlcG9zaXRvcnkiOiJob2x5b25lZnIvTERMQy1QcmVwYXJhdGlvbi1QQy10ZXN0LWFwcCIsIlJlbGVhc2VSZXBvc2l0b3J5IjoiaG9seW9uZWZyL0xETEMtUHJlcGFyYXRpb24tUEMtdGVzdC1hcHAiLCJQdWJsaWNLZXlYbWwiOiIifQ==')) | ConvertFrom-Json
+
+function Read-PreparationSignedUpdate {
+    param([string]$Envelope, $Identity, [version]$CurrentVersion)
+    if (-not $Identity.PublicKeyXml) { throw 'Cle publique de mise a jour non configuree.' }
+    $signed = $Envelope | ConvertFrom-Json -ErrorAction Stop
+    $bytes = [Convert]::FromBase64String($signed.Payload)
+    if ($bytes.Length -gt 16384) { throw 'Manifeste trop volumineux.' }
+    $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+    try {
+        $rsa.FromXmlString($Identity.PublicKeyXml)
+        if ($rsa.KeySize -lt 3072 -or -not $rsa.VerifyData($bytes, 'SHA256', [Convert]::FromBase64String($signed.Signature))) { throw 'Signature de mise a jour invalide.' }
+    } finally { $rsa.Dispose() }
+    $m = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
+    if ($m.SchemaVersion -ne 1 -or $m.Edition -cne $Identity.Edition -or $m.Repository -cne $Identity.Repository) { throw 'Edition ou depot de mise a jour incorrect.' }
+    if ([version]$m.Version -le $CurrentVersion) { return $null }
+    if ([datetime]::Parse($m.ExpiresUtc).ToUniversalTime() -le [datetime]::UtcNow) { throw 'Manifeste expire.' }
+    if ($m.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [long]$m.Size -lt 1024 -or [long]$m.Size -gt 134217728) { throw 'Empreinte ou taille invalide.' }
+    $uri = [uri]$m.Url
+    $releaseRepository = if ($Identity.ReleaseRepository) { $Identity.ReleaseRepository } else { $Identity.Repository }
+    $prefix = '/' + $releaseRepository + '/releases/download/'
+    if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'github.com' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or -not $uri.AbsolutePath.StartsWith($prefix, [StringComparison]::Ordinal) -or -not $uri.AbsolutePath.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { throw 'Source de mise a jour non autorisee.' }
+    return $m
+}
+
+function Assert-PreparationUpdateExecutable {
+    param([string]$Path, [string]$Edition, [string]$Repository, [version]$Version)
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if (-not $info.FileVersion -or [version]$info.FileVersion -ne $Version) { throw 'Version du binaire differente du manifeste signe.' }
+    if ($info.ProductName -ceq 'LDLC Preparation PC ADDON') {
+        $actualEdition='ADDON'; $actualRepository='holyonefr/LDLC-Preparation-Addon'
+    } else {
+        # Reflection-only reads attributes without running foreign code or its
+        # attribute constructors. It is intentionally the Windows Framework API.
+        $assembly = [Reflection.Assembly]::ReflectionOnlyLoad([IO.File]::ReadAllBytes($Path))
+        $metadata = @{}
+        foreach ($attribute in $assembly.GetCustomAttributesData()) {
+            if ($attribute.AttributeType.FullName -eq 'System.Reflection.AssemblyMetadataAttribute') {
+                $metadata[[string]$attribute.ConstructorArguments[0].Value] = [string]$attribute.ConstructorArguments[1].Value
+            }
+        }
+        $actualEdition=$metadata.AllInAppEdition; $actualRepository=$metadata.AllInAppRepository
+    }
+    if ($actualEdition -cne $Edition -or $actualRepository -cne $Repository) { throw 'Identite interne du binaire incompatible avec cette edition.' }
+}
+
+function Receive-PreparationUpdateFile {
+    param([string]$Url, [string]$Path, [long]$ExpectedSize, $ProgressBar)
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.UserAgent = 'All-in-App-Updater/1'
+    $request.Timeout = 5000
+    $request.ReadWriteTimeout = 10000
+    $response = $null; $inputStream = $null; $outputStream = $null
+    try {
+        $response = $request.GetResponse()
+        $inputStream = $response.GetResponseStream()
+        $outputStream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $buffer = New-Object byte[] 65536
+        $total = 0L
+        $deadline = [datetime]::UtcNow.AddMinutes(10)
+        while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $total += $read
+            if ($total -gt $ExpectedSize -or [datetime]::UtcNow -gt $deadline) { throw 'Taille ou duree du telechargement depassee.' }
+            $outputStream.Write($buffer, 0, $read)
+            if ($ProgressBar) { $ProgressBar.Value = [math]::Min(100, [int](100 * $total / $ExpectedSize)); [Windows.Forms.Application]::DoEvents() }
+        }
+        if ($total -ne $ExpectedSize) { throw 'Telechargement incomplet.' }
+        $outputStream.Flush($true)
+    } finally {
+        if ($outputStream) { $outputStream.Dispose() }; if ($inputStream) { $inputStream.Dispose() }; if ($response) { $response.Dispose() }
+    }
+}
+
+function Install-PreparationUpdateTransaction {
+    param([string]$Target, [string]$Downloaded, [string]$Hash, [string]$ExpectedOldHash)
+    # Stage on the destination volume first. FAT/exFAT does not support File.Replace.
+    $staged = $Target + '.update-' + [guid]::NewGuid().ToString('N')
+    $backup = $Target + '.backup-' + [guid]::NewGuid().ToString('N')
+    $moved = $false
+    try {
+        if ((Get-FileHash -LiteralPath $Downloaded -Algorithm SHA256).Hash -ine $Hash) { throw 'Empreinte du telechargement invalide.' }
+        if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $ExpectedOldHash) { throw 'Executable modifie depuis la verification.' }
+        Copy-Item -LiteralPath $Downloaded -Destination $staged -ErrorAction Stop
+        if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ine $Hash) { throw 'Copie USB corrompue.' }
+        Move-Item -LiteralPath $Target -Destination $backup -ErrorAction Stop
+        $moved = $true
+        Move-Item -LiteralPath $staged -Destination $Target -ErrorAction Stop
+        if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres remplacement en echec.' }
+        return $backup
+    } catch {
+        $failure = $_
+        if ($moved) {
+            try {
+                if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction Stop }
+                Move-Item -LiteralPath $backup -Destination $Target -ErrorAction Stop
+            } catch { throw ('Restauration impossible. Ancienne version conservee : ' + $backup + '. ' + $_.Exception.Message) }
+        }
+        throw $failure
+    } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } }
+}
+
+function Start-PreparationAutoUpdate {
+    # Called only by the interactive main UI after obtaining the preparation mutex,
+    # before its worker exists. Workers/tests/preview never reach this hook.
+    $identity = $script:PreparationUpdateIdentity
+    if (-not $identity -or -not $identity.PublicKeyXml -or -not (Test-LDLCRunningAsExecutable)) { return $false }
+    $stage = $null; $form = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $target = Get-LDLCEntryPointPath
+        $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
+        # Querying GitHub itself is the Internet check: ICMP/captive portal probes
+        # would give misleading results. Offline/timeout never blocks preparation.
+        $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
+        $api = 'https://api.github.com/repos/' + $releaseRepository + '/releases/latest'
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent'='All-in-App-Updater/1' } -TimeoutSec 5 -ErrorAction Stop
+        if ($release.draft -or $release.prerelease) { return $false }
+        $name = 'update-' + $identity.Edition + '.json'
+        $assets = @($release.assets | Where-Object name -CEQ $name)
+        if ($assets.Count -ne 1 -or $assets[0].size -gt 32768) { return $false }
+        $manifestUrl = [uri]$assets[0].browser_download_url
+        if ($manifestUrl.Scheme -ne 'https' -or $manifestUrl.Host -ne 'github.com' -or -not $manifestUrl.AbsolutePath.StartsWith('/' + $releaseRepository + '/releases/download/')) { throw 'Source du manifeste incorrecte.' }
+        $envelope = (Invoke-WebRequest -UseBasicParsing -Uri $manifestUrl -TimeoutSec 5 -ErrorAction Stop).Content
+        $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current
+        if (-not $manifest) { return $false }
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.Form
+        $dialog.Text = 'Mise a jour All in App'; $dialog.Width=440; $dialog.Height=170; $dialog.StartPosition='CenterScreen'
+        $label = New-Object Windows.Forms.Label
+        $label.Text = $identity.Edition + ' : version ' + $manifest.Version + ' disponible.'; $label.SetBounds(20,20,390,30)
+        $now = New-Object Windows.Forms.Button; $now.Text='Mettre a jour maintenant'; $now.SetBounds(20,70,200,30); $now.DialogResult='OK'
+        $later = New-Object Windows.Forms.Button; $later.Text='Plus tard'; $later.SetBounds(240,70,150,30); $later.DialogResult='Cancel'
+        $dialog.Controls.AddRange(@($label,$now,$later)); $dialog.CancelButton=$later
+        try { $accepted = $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
+        if (-not $accepted) { return $false }
+        # Private staging under ProgramData. Never execute a helper from a shared
+        # writable TEMP directory in an elevated process.
+        $stage = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('AllInAppUpdate-' + [guid]::NewGuid().ToString('N'))
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        foreach ($sid in @('S-1-5-18','S-1-5-32-544')) {
+            $rule = New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+            $acl.AddAccessRule($rule)
+        }
+        [void][IO.Directory]::CreateDirectory($stage,$acl)
+        $downloaded = Join-Path $stage 'candidate.exe'
+        $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
+        $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
+        Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
+        if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
+        Assert-PreparationUpdateExecutable -Path $downloaded -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$manifest.Version)
+        $job = @{ Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version; Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
+        $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+        $helper = Get-PreparationUpdateHelper
+        $helperPath = Join-Path $stage 'updater.ps1'
+        [IO.File]::WriteAllText($helperPath,$helper,(New-Object Text.UTF8Encoding($true)))
+        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        [void](Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -ErrorAction Stop)
+        $stage = $null # helper now owns cleanup
+        return $true
+    } catch {
+        Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
+        return $false
+    } finally {
+        if ($form) { $form.Dispose() }
+        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-PreparationUpdateHelper {
+    return '${ErrorActionPreference} = "Stop"' + "`n" + 'function Assert-PreparationUpdateExecutable {' + ${function:Assert-PreparationUpdateExecutable}.ToString() + "`n}`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
+$root = $PSScriptRoot
+$job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
+$lock = $null; $held = $false; $backup = $null
+try {
+    $parent = Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
+    if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart) {
+        if (-not $parent.WaitForExit(60000)) { throw 'Application encore active ; mise a jour annulee.' }
+    }
+    $lock = New-Object Threading.Mutex($false, 'LDLC_PREPTOOL_MUTEX')
+    try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+    if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
+    if ((Get-FileHash -LiteralPath $job.Downloaded -Algorithm SHA256).Hash -ine $job.Hash) { throw 'Binaire corrompu avant autotest.' }
+    Assert-PreparationUpdateExecutable -Path $job.Downloaded -Edition $job.Edition -Repository $job.Repository -Version ([version]$job.Version)
+    # Every supported edition has a side-effect-free SelfTest startup contract.
+    $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
+    if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }
+    if ($probe.ExitCode -ne 0) { throw ('Autotest du nouveau binaire en echec : ' + $probe.ExitCode) }
+    $backup = Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash
+    $lock.ReleaseMutex(); $held=$false
+    try {
+        $launched = Start-Process -FilePath $job.Target -WorkingDirectory (Split-Path -Parent $job.Target) -PassThru -ErrorAction Stop
+        if ($launched.WaitForExit(3000) -and $launched.ExitCode -ne 0) { throw ('Demarrage en echec : ' + $launched.ExitCode) }
+    }
+    catch {
+        try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+        if (-not $held) { throw 'Nouvelle instance active ; restauration differee. Sauvegarde conservee.' }
+        Remove-Item -LiteralPath $job.Target -Force
+        Move-Item -LiteralPath $backup -Destination $job.Target
+        $lock.ReleaseMutex(); $held=$false
+        Start-Process -FilePath $job.Target
+        throw
+    }
+} catch {
+    $failure=$_.Exception.Message
+    try { [IO.File]::AppendAllText(($job.Target+'.update-error.log'), ([datetime]::UtcNow.ToString('o')+' '+$failure+[Environment]::NewLine)) } catch {}
+    if ($held -and (Test-Path -LiteralPath $job.Target) -and (Get-FileHash -LiteralPath $job.Target -Algorithm SHA256).Hash -ieq $job.ExpectedOldHash) {
+        $lock.ReleaseMutex(); $held=$false
+        try { Start-Process -FilePath $job.Target -ErrorAction Stop | Out-Null } catch {}
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][Windows.Forms.MessageBox]::Show(('Mise a jour interrompue : ' + $failure + '. Sauvegarde : ' + $backup), 'All in App')
+} finally {
+    if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+'@
+}
 if ($SecurityIsolationSmokeTest) {
     # Ces workers auxiliaires ne sont pas des executions du PrepTool.
     # La telemetrie est reservee au worker principal afin d'eviter les lignes
@@ -12023,6 +12386,12 @@ $mutexName = if ($Preview) { 'LDLC_PREPTOOL_PREVIEW_MUTEX_' + $PID } else { 'LDL
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$created)
 if (-not $created) { return }
+if (-not $Preview -and (Start-PreparationAutoUpdate)) {
+    $mutex.ReleaseMutex()
+    $mutex.Dispose()
+    return
+}
+
 
 $script:phases = @(
     @{

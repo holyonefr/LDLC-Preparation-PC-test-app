@@ -1,0 +1,24 @@
+﻿{
+    "Commit":  "6bd7608017b63738b2f9996109aa26e9d48e9b7c",
+    "Repository":  "holyonefr/LDLC-Preparation-PC-test-app",
+    "Files":  [
+                  {
+                      "Sha256":  "8E870BC3A8521CBA5B072F8ADF5FF1C671E81D47E85698D7D483416B5C6AE90A",
+                      "Name":  "LDLCPreparationPC.exe",
+                      "Version":  "2.7.0.0"
+                  }
+              ],
+    "CandidateTests":  [
+                           "Test-LDLCChromeTaskbarPin",
+                           "Test-LDLCSyntax",
+                           "Test-LDLCTelemetryStatus",
+                           "Test-PreparationAutoUpdate",
+                           "Test-PreparationCompletion",
+                           "Test-PreparationCompletionDiagnostics",
+                           "Test-PreparationFinalSettings",
+                           "Test-PreparationUpdateHelperNative",
+                           "Test-PreparationWindowsUpdateCompletion"
+                       ],
+    "NativeBuildRunId":  "49291680960",
+    "Scope":  "Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation, no production dashboard writes, update trust remains unconfigured"
+}
