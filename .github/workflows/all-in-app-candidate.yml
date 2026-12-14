@@ -36,7 +36,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force artifacts/candidate-tests | Out-Null
-          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationWuaInstall','Test-PreparationWuaCancellationNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
             $env:LDLC_TELEMETRY_DISABLED=if($test -eq 'Test-LDLCTelemetryStatus'){'0'}else{'1'}
             $ErrorActionPreference='Continue'
             & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput

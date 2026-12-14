@@ -148,6 +148,59 @@ Move-Item -LiteralPath ($resultPath+'.tmp') -Destination $resultPath -Force
     }
 }
 
+function Test-PreparationWindowsUpdateCommitActive {
+    $lock=New-Object Threading.Mutex($false, 'Global\AllInAppWindowsUpdateCommit')
+    $held=$false
+    try{
+        try{$held=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        return (-not $held)
+    }finally{if($held){$lock.ReleaseMutex()};$lock.Dispose()}
+}
+
+function New-PreparationWindowsUpdateInstallContext {
+    $session=New-Object -ComObject Microsoft.Update.Session
+    $session.ClientApplicationID='All in App final verification'
+    $searcher=$session.CreateUpdateSearcher()
+    $searcher.Online=$true
+    return [pscustomobject]@{Session=$session;Searcher=$searcher;Updates=(New-Object -ComObject Microsoft.Update.UpdateColl)}
+}
+
+function Install-PreparationRequiredWindowsUpdates {
+    # Native USO commands are requests, not installation results. The real client
+    # campaign left five mandatory updates pending. Complete these explicitly.
+    # The preparation worker keeps its machine lock throughout. The UI defers
+    # forced cancellation while this documented WUA transaction is in progress.
+    Stop-IfRequested
+    $lock=New-Object Threading.Mutex($false, 'Global\AllInAppWindowsUpdateCommit')
+    $held=$false
+    try{
+        try{$held=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        if(-not $held){return [pscustomobject]@{Busy=$true;RebootRequired=$false}}
+        $context=New-PreparationWindowsUpdateInstallContext
+        $installer=$context.Session.CreateUpdateInstaller()
+        if($installer.IsBusy){return [pscustomobject]@{Busy=$true;RebootRequired=$false}}
+        $search=$context.Searcher.Search("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'")
+        if([int]$search.ResultCode -ne 2){throw 'Windows Update : recherche obligatoire incomplete avant installation.'}
+        foreach($update in $search.Updates){
+            Stop-IfRequested
+            Write-Info ('Windows Update : mise a jour obligatoire detectee : '+[string]$update.Title)
+            if(-not $update.EulaAccepted){$update.AcceptEula()}
+            [void]$context.Updates.Add($update)
+        }
+        if($context.Updates.Count -eq 0){return [pscustomobject]@{Busy=$false;RebootRequired=$false}}
+        Stop-IfRequested
+        $download=Invoke-LDLCWindowsUpdateDownload -UpdateSession $context.Session -Updates $context.Updates -Label 'des mises a jour logicielles obligatoires' -ProgressPercent 98
+        if($download.Updates.Count -ne $context.Updates.Count){throw 'Windows Update : telechargement obligatoire incomplet.'}
+        Stop-IfRequested
+        $result=Invoke-LDLCWindowsUpdateInstall -UpdateSession $context.Session -Updates $download.Updates -Label 'des mises a jour logicielles obligatoires' -ProgressPercent 98
+        if($result.FailedCount -gt 0){throw ('Windows Update : '+$result.FailedCount+' installation(s) obligatoire(s) en echec.')}
+        if([int]$result.ResultCode -notin @(2,3) -and -not $result.RebootRequired){throw ('Windows Update : installation incomplete, code '+$result.ResultCode)}
+        return [pscustomobject]@{Busy=$false;RebootRequired=[bool]$result.RebootRequired}
+    }finally{
+        if($held){$lock.ReleaseMutex()};$lock.Dispose()
+    }
+}
+
 function Test-PreparationWindowsUpdateBusyError {
     param($ErrorRecord)
     $exception=$ErrorRecord.Exception
@@ -160,16 +213,29 @@ function Test-PreparationWindowsUpdateBusyError {
 
 function Wait-PreparationWindowsUpdateCompletion {
     param([ValidateRange(1,7200)][int]$TimeoutSeconds=1800, [ValidateRange(1,30000)][int]$PollMilliseconds=10000)
-    # Observe the existing native update request. Never start a competing installer,
-    # kill Windows Update, reboot, or turn a mere command submission into success.
+    # Observe native kickoff and explicitly install mandatory software only when idle.
+    # Never kill Windows Update, reboot, or equate command submission with success.
     $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
     $confirmedEmpty=0
+    $lastState=''
     while ([datetime]::UtcNow -lt $deadline) {
         Stop-IfRequested
         try {$state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline}
         catch {
             if(-not (Test-PreparationWindowsUpdateBusyError $_)){throw}
             $state=[pscustomobject]@{RebootRequired=$false;Busy=$true;Remaining=-1}
+        }
+        $stateText='Windows Update : Busy='+$state.Busy+'; Remaining='+$state.Remaining+'; RebootRequired='+$state.RebootRequired
+        if($stateText -ne $lastState){Write-Info $stateText;$lastState=$stateText}
+        if(-not $state.Busy -and -not $state.RebootRequired -and $state.Remaining -gt 0){
+            $started=[datetime]::UtcNow
+            try{$installation=Install-PreparationRequiredWindowsUpdates}
+            catch{if(Test-PreparationWindowsUpdateBusyError $_){$installation=[pscustomobject]@{Busy=$true;RebootRequired=$false}}else{throw}}
+            # Never kill a native commit at the observation deadline. The bounded
+            # observation budget excludes the actual Windows installation time.
+            $deadline=$deadline.Add([datetime]::UtcNow-$started)
+            if($installation.RebootRequired){$state=[pscustomobject]@{Busy=$false;Remaining=0;RebootRequired=$true}}
+            else{$confirmedEmpty=0;Start-Sleep -Milliseconds $PollMilliseconds;continue}
         }
         if ($state.RebootRequired -and -not $state.Busy) {
             $script:PendingReboot=$true

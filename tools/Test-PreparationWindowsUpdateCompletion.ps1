@@ -15,10 +15,12 @@ function Get-PreparationWindowsUpdateSnapshot {
     if($script:queryFailure){throw 'WUA query denied'}
     return $script:states[$index]
 }
+function Install-PreparationRequiredWindowsUpdates {$script:installCalls++;[pscustomobject]@{Busy=$false;RebootRequired=$false}}
 function State($Busy,$Remaining,$Reboot=$false){[pscustomobject]@{Busy=$Busy;Remaining=$Remaining;RebootRequired=$Reboot}}
 $script:index=0;$script:warnings=0;$script:states=@((State $true 2),(State $false 1),(State $false 0),(State $false 0))
 Wait-PreparationWindowsUpdateCompletion -PollMilliseconds 1
 Assert ($script:index -eq 4) 'Did not wait for real completion'
+Assert ($script:installCalls -eq 1) 'Pending idle updates were not explicitly installed'
 Assert ($script:warnings -eq 0) 'False warning for completed updates'
 $script:index=0;$script:states=@((State $true 0 $true),(State $false 0 $true));$script:PendingReboot=$false
 Wait-PreparationWindowsUpdateCompletion -PollMilliseconds 1
