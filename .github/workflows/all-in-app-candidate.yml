@@ -49,6 +49,15 @@ jobs:
               throw "$test failed ($code)"
             }
           }
+      - name: Edition-specific completion regressions
+        shell: powershell
+        run: |
+          if(Test-Path tools/Test-AddonChocolateyBootstrap.ps1){
+            & powershell -NoProfile -File tools/Test-AddonChocolateyBootstrap.ps1
+            if($LASTEXITCODE -ne 0){throw 'ADDON Chocolatey bootstrap regression'}
+            & powershell -NoProfile -File tools/Test-DefaultAppsVmRegression.ps1
+            if($LASTEXITCODE -ne 0){throw 'ADDON Chrome HTML regression'}
+          }
       - name: Full existing release suite
         shell: powershell
         run: |
