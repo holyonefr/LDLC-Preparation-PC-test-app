@@ -16,7 +16,9 @@ function New-PreparationWindowsUpdateInstallContext {
 function Invoke-LDLCWindowsUpdateDownload {
  param($UpdateSession,$Updates,$Label,$ProgressPercent)
  $script:downloads++;Assert ($ProgressPercent -lt 100) 'Download was declared complete prematurely'
- [pscustomobject]@{Updates=$(if($script:partial){@()}else{@($Updates)})}
+ $downloaded=@($Updates)
+ if($script:partial){$downloaded=@()}
+ [pscustomobject]@{Updates=$downloaded}
 }
 function Invoke-LDLCWindowsUpdateInstall {
  param($UpdateSession,$Updates,$Label,$ProgressPercent)
