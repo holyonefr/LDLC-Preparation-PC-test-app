@@ -11689,7 +11689,7 @@ function Invoke-LDLCPreparation {
 
 # endregion Module: 90.Workflow.ps1
 # Shared updater. Identity and trust are embedded at build time, never read from USB.
-$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('eyJFZGl0aW9uIjoiQkVUQSIsIlJlcG9zaXRvcnkiOiJob2x5b25lZnIvTERMQy1QcmVwYXJhdGlvbi1QQy10ZXN0LWFwcCIsIlJlbGVhc2VSZXBvc2l0b3J5IjoiaG9seW9uZWZyL0xETEMtUHJlcGFyYXRpb24tUEMtdGVzdC1hcHAiLCJQdWJsaWNLZXlYbWwiOiIifQ==')) | ConvertFrom-Json
+$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('eyJFZGl0aW9uIjoiQkVUQSIsIlJlcG9zaXRvcnkiOiJob2x5b25lZnIvTERMQy1QcmVwYXJhdGlvbi1QQy10ZXN0LWFwcCIsIlJlbGVhc2VSZXBvc2l0b3J5IjoiaG9seW9uZWZyL0FsbC1pbi1BcHAtUmVsZWFzZXMiLCJQdWJsaWNLZXlYbWwiOiIifQ==')) | ConvertFrom-Json
 
 function Read-PreparationSignedUpdate {
     param([string]$Envelope, $Identity, [version]$CurrentVersion)
