@@ -127,7 +127,24 @@ function Start-PreparationAutoUpdate {
         if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
         $job = @{ Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
         $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
-        $helper = '${ErrorActionPreference} = "Stop"' + "`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
+        $helper = Get-PreparationUpdateHelper
+        $helperPath = Join-Path $stage 'updater.ps1'
+        [IO.File]::WriteAllText($helperPath,$helper,(New-Object Text.UTF8Encoding($true)))
+        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        [void](Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -ErrorAction Stop)
+        $stage = $null # helper now owns cleanup
+        return $true
+    } catch {
+        Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
+        return $false
+    } finally {
+        if ($form) { $form.Dispose() }
+        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Get-PreparationUpdateHelper {
+    return '${ErrorActionPreference} = "Stop"' + "`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
 $root = $PSScriptRoot
 $job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
 $lock = $null; $held = $false; $backup = $null
@@ -166,17 +183,4 @@ try {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 '@
-        $helperPath = Join-Path $stage 'updater.ps1'
-        [IO.File]::WriteAllText($helperPath,$helper,(New-Object Text.UTF8Encoding($true)))
-        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        [void](Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -ErrorAction Stop)
-        $stage = $null # helper now owns cleanup
-        return $true
-    } catch {
-        Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
-        return $false
-    } finally {
-        if ($form) { $form.Dispose() }
-        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
-    }
 }

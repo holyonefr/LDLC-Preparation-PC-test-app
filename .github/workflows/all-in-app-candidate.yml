@@ -35,14 +35,30 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          foreach($test in @('Test-PreparationAutoUpdate','Test-PreparationCompletionDiagnostics','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
-            & powershell -STA -NoProfile -File "tools/$test.ps1"
-            if($LASTEXITCODE -ne 0){throw "$test failed"}
+          foreach($test in @('Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationCompletionDiagnostics','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+            $ErrorActionPreference='Continue'
+            & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput
+            $code=$LASTEXITCODE
+            $ErrorActionPreference='Stop'
+            if($code -ne 0){
+              $details=($testOutput | Select-Object -Last 12 | Out-String).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              Write-Host "::error title=$test::$details"
+              throw "$test failed ($code)"
+            }
           }
       - name: Full existing release suite
         shell: powershell
         run: |
-          if(Test-Path tools/Test-LDLCRelease.ps1){./tools/Test-LDLCRelease.ps1}
+          if(Test-Path tools/Test-LDLCRelease.ps1){
+            $ErrorActionPreference='Continue'
+            & powershell -STA -NoProfile -File tools/Test-LDLCRelease.ps1 2>&1 | Tee-Object -Variable suiteOutput
+            $code=$LASTEXITCODE
+            if($code -ne 0){
+              $details=($suiteOutput | Select-Object -Last 15 | Out-String).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              Write-Host "::error title=Release suite::$details"
+              throw "Release suite failed ($code)"
+            }
+          }
       - name: Open and close the actual candidate in Preview
         shell: powershell
         run: ./tools/Test-PreparationUiLaunch.ps1 -Artifacts artifacts/candidate-preview
