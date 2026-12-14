@@ -543,6 +543,7 @@ function Invoke-LDLCPreparation {
         # est controlee via WUA avant toute validation finale.
         $script:LDLCWorkflowStatus = if ($wuLaunch -and $wuLaunch.Started) { 'success' } else { 'failed' }
         if ($script:LDLCWorkflowStatus -ne 'failed') { Wait-PreparationWindowsUpdateCompletion }
+        Confirm-PreparationDefaultApplications -Applications @('Chrome','Adobe')
         $checkedStatus = Complete-PreparationChecks
         if ($script:LDLCWorkflowStatus -ne 'failed') { $script:LDLCWorkflowStatus = $checkedStatus }
         $script:LDLCWorkflowCompleted = ($script:LDLCWorkflowStatus -in @('success','warning'))
@@ -567,6 +568,9 @@ function Invoke-LDLCPreparation {
         }
         catch {
             Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
+        }
+        if (-not $script:PreparationChecksPerformed) {
+            try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
         }
         if ($script:LDLCWorkflowStatus -in @('success','warning')) {
             if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }

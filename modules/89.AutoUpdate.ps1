@@ -156,6 +156,7 @@ try {
     $lock = New-Object Threading.Mutex($false, 'LDLC_PREPTOOL_MUTEX')
     try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
+    if ((Get-FileHash -LiteralPath $job.Downloaded -Algorithm SHA256).Hash -ine $job.Hash) { throw 'Binaire corrompu avant autotest.' }
     # Every supported edition has a side-effect-free SelfTest startup contract.
     $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
     if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }
@@ -176,8 +177,14 @@ try {
         throw
     }
 } catch {
+    $failure=$_.Exception.Message
+    try { [IO.File]::AppendAllText(($job.Target+'.update-error.log'), ([datetime]::UtcNow.ToString('o')+' '+$failure+[Environment]::NewLine)) } catch {}
+    if ($held -and (Test-Path -LiteralPath $job.Target) -and (Get-FileHash -LiteralPath $job.Target -Algorithm SHA256).Hash -ieq $job.ExpectedOldHash) {
+        $lock.ReleaseMutex(); $held=$false
+        try { Start-Process -FilePath $job.Target -ErrorAction Stop | Out-Null } catch {}
+    }
     Add-Type -AssemblyName System.Windows.Forms
-    [void][Windows.Forms.MessageBox]::Show(('Mise a jour interrompue : ' + $_.Exception.Message + '. Sauvegarde : ' + $backup), 'All in App')
+    [void][Windows.Forms.MessageBox]::Show(('Mise a jour interrompue : ' + $failure + '. Sauvegarde : ' + $backup), 'All in App')
 } finally {
     if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

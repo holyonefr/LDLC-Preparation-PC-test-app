@@ -35,14 +35,17 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          foreach($test in @('Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationCompletionDiagnostics','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+          New-Item -ItemType Directory -Force artifacts/candidate-tests | Out-Null
+          foreach($test in @('Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+            $env:LDLC_TELEMETRY_DISABLED=if($test -eq 'Test-LDLCTelemetryStatus'){'0'}else{'1'}
             $ErrorActionPreference='Continue'
             & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput
             $code=$LASTEXITCODE
+            $testOutput | Out-String | Set-Content "artifacts/candidate-tests/$test.log" -Encoding UTF8
             $ErrorActionPreference='Stop'
             if($code -ne 0){
               $details=($testOutput | Select-Object -Last 12 | Out-String).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
-              Write-Host "::error title=$test::$details"
+              Write-Host "::error title=${test}::$details"
               throw "$test failed ($code)"
             }
           }

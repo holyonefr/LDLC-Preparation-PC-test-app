@@ -140,7 +140,10 @@
     "tools/Test-PreparationAutoUpdate.ps1",
     "tools/Test-PreparationCompletionDiagnostics.ps1",
     "tools/Test-PreparationWindowsUpdateCompletion.ps1",
-    "tools/Test-PreparationUpdateHelperNative.ps1"
+    "tools/Test-PreparationUpdateHelperNative.ps1",
+    "tools/Collect-PreparationWindowsEvidence.ps1",
+    "MISES_A_JOUR_SIGNATURE.md",
+    "tools/Test-PreparationFinalSettings.ps1"
   ],
   "ProtectedPaths": [
     "assets/**",

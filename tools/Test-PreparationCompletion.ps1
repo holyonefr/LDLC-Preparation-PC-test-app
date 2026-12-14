@@ -5,6 +5,7 @@ if (-not $ModuleRoot) { $ModuleRoot = Join-Path (Split-Path -Parent $PSScriptRoo
 . (Join-Path $ModuleRoot '05.Telemetry.ps1')
 if (Test-Path (Join-Path $ModuleRoot '70.DefaultApps.ps1')) { . (Join-Path $ModuleRoot '70.DefaultApps.ps1') }
 . (Join-Path $ModuleRoot '88.CompletionDiagnostics.ps1')
+function Confirm-PreparationDefaultApplications {} # Actual Windows state checks covered separately.
 function Wait-PreparationWindowsUpdateCompletion {} # Native completion barrier covered separately.
 function Get-WinEvent { param($FilterHashtable,$ErrorAction) } # Event evidence has its own focused suite.
 . (Join-Path $ModuleRoot '90.Workflow.ps1')
@@ -160,7 +161,7 @@ try {
         Check ([bool]$run.IsFinal -and [bool]$run.FinishedAt) "$caseName : resultat final explicite"
         Check ($run.CompletionConfirmed -eq ($expected -in @('success','warning'))) "$caseName : preuve de fin exacte"
         if ('Confirm-LDLCDefaultAppsFinalState' -in $mainCommands) {
-            Check ($script:LDLCDefaultAppsFinalAuditDone -eq ($expected -in @('success','warning'))) "$caseName : controle final des applications execute avant cloture, jamais apres interruption"
+            Check ($script:LDLCDefaultAppsFinalAuditDone -eq ($caseName -notin @('fermeture_anticipee','antivirus_refuse','antivirus_arret'))) "$caseName : controle final des applications execute avant cloture, jamais apres interruption"
         }
         if ($expected -ne 'success') { Check (-not [string]::IsNullOrWhiteSpace($run.BlockingReason)) "$caseName : cause du blocage conservee" }
         if ($caseName -like 'antivirus_*') { Check ($script:ApplicationCalls -eq 0) 'Antivirus: aucune installation apres refus/arret'; if($caseName -eq 'antivirus_refuse'){Check ($run.BlockingReason -match '1602') 'Antivirus: cause 1602 conservee'} }

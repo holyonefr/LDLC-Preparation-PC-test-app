@@ -3,11 +3,13 @@ function Start-PreparationCompletionTracking {
     $script:PreparationStartedAt = Get-Date
     $script:PreparationErrors = 0
     $script:PreparationWarnings = 0
+    $script:PreparationChecksPerformed = $false
 }
 
 function Get-PreparationSettingsCrash {
     param([datetime]$Since)
-    $events = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=$Since } -ErrorAction Stop)
+    try { $events = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=$Since } -ErrorAction Stop) }
+    catch { if ($_.FullyQualifiedErrorId -match 'NoMatchingEventsFound') { return }; throw }
     foreach ($event in $events) {
         [xml]$xml = $event.ToXml()
         $data = @{}
@@ -19,8 +21,8 @@ function Get-PreparationSettingsCrash {
         [pscustomobject]@{
             TimeCreated=$event.TimeCreated; RecordId=$event.RecordId; EventId=$event.Id
             Provider=$event.ProviderName; Application=$app; ApplicationVersion=$data.AppVersion
-            Module=$data.ModuleName; ModuleVersion=$data.ModuleVersion
-            ExceptionCode=$data.ExceptionCode; FaultingOffset=$data.FaultingOffset
+            Module=$(if ($data.ModuleName) {$data.ModuleName} else {$data.P4}); ModuleVersion=$(if ($data.ModuleVersion) {$data.ModuleVersion} else {$data.P5})
+            ExceptionCode=$(if ($data.ExceptionCode) {$data.ExceptionCode} else {$data.P7}); FaultingOffset=$(if ($data.FaultingOffset) {$data.FaultingOffset} else {$data.P8})
             ProcessId=$data.ProcessId; ReportId=$data.IntegratorReportId
             Data=$data
         }
@@ -28,7 +30,8 @@ function Get-PreparationSettingsCrash {
 }
 
 function Complete-PreparationChecks {
-    Write-ProgressFile 98 'Verification des resultats et des incidents Windows...'
+    $script:PreparationChecksPerformed = $true
+    Write-ProgressFile 98 'Verification des resultats et des incidents Windows...' -IgnoreStopRequest
     try {
         $crashes = @(Get-PreparationSettingsCrash -Since $script:PreparationStartedAt)
         $report = [ordered]@{ StartedAt=$script:PreparationStartedAt; CheckedAt=(Get-Date); Crashes=$crashes }
@@ -115,4 +118,20 @@ function Wait-PreparationWindowsUpdateCompletion {
         Start-Sleep -Milliseconds $PollMilliseconds
     }
     throw 'Windows Update non termine dans le delai de verification (30 minutes par defaut). Preparation non validee ; les services Windows continuent normalement.'
+}
+
+function Confirm-PreparationDefaultApplications {
+    param([ValidateSet('Chrome','Adobe')][string[]]$Applications=@('Chrome','Adobe'))
+    foreach ($application in $Applications) {
+        Stop-IfRequested
+        try {
+            $state=Get-LDLCDefaultAppState -Application $application
+            if ($state.Confirmed) { Write-Info ('[FINAL-CHECK] '+$application+' : associations effectives confirmees par Windows.'); continue }
+            $details=@($state.Associations | ForEach-Object { $_.Association+'='+$_.ProgId+' ['+$_.Executable+'] '+$_.Error }) -join '; '
+            Write-Warn ('[FINAL-CHECK] '+$application+' : associations effectives non confirmees en fin de preparation. '+$details)
+        } catch {
+            if (Test-LDLCStopRequestError $_) { throw }
+            Write-Warn ('[FINAL-CHECK] '+$application+' : verification finale impossible. '+$_.Exception.Message)
+        }
+    }
 }
