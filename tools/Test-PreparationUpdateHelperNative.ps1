@@ -10,16 +10,19 @@ try {
     $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $oldSource=Join-Path $root 'old.cs';$newSource=Join-Path $root 'new.cs'
     [IO.File]::WriteAllText($oldSource,'class Fixture { static int Main(string[] args) { System.Threading.Thread.Sleep(2000); return 0; } }')
-    [IO.File]::WriteAllText($newSource,'class Fixture { static int Main(string[] args) { if (args.Length > 0 && args[0] == "-SelfTest") return 0; System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"new"); return 0; } }')
+    [IO.File]::WriteAllText($newSource,'[assembly:System.Reflection.AssemblyVersion("9.0.0.0")][assembly:System.Reflection.AssemblyFileVersion("9.0.0.0")][assembly:System.Reflection.AssemblyMetadata("AllInAppEdition","LDLC")][assembly:System.Reflection.AssemblyMetadata("AllInAppRepository","holyonefr/LDLC-Preparation")] class Fixture { static int Main(string[] args) { if (args.Length > 0 && args[0] == "-SelfTest") return 0; System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"new"); return 0; } }')
     $target=Join-Path $usb "Numerik's portable.exe";$downloaded=Join-Path $stage 'candidate.exe'
     & $csc /nologo /target:exe "/out:$target" $oldSource
     if($LASTEXITCODE -ne 0){throw 'Old fixture compilation failed'}
     & $csc /nologo /target:exe "/out:$downloaded" $newSource
     if($LASTEXITCODE -ne 0){throw 'New fixture compilation failed'}
+    Assert-PreparationUpdateExecutable -Path $downloaded -Edition LDLC -Repository holyonefr/LDLC-Preparation -Version ([version]'9.0.0.0')
+    $rejected=$false; try { Assert-PreparationUpdateExecutable -Path $downloaded -Edition NUMERIKS -Repository holyonefr/Numerik-s-Preparation-PC -Version ([version]'9.0.0.0') } catch { $rejected=$true }
+    if (-not $rejected) { throw 'Binary cross-edition substitution accepted' }
     $oldHash=(Get-FileHash -LiteralPath $target).Hash;$newHash=(Get-FileHash -LiteralPath $downloaded).Hash
     $settings=Join-Path $usb 'settings.json';[IO.File]::WriteAllText($settings,'keep')
     $oldProcess=Start-Process -FilePath $target -PassThru
-    @{Target=$target;Downloaded=$downloaded;Hash=$newHash;ExpectedOldHash=$oldHash;ParentId=$oldProcess.Id;ParentStart=$oldProcess.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+    @{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';Target=$target;Downloaded=$downloaded;Hash=$newHash;ExpectedOldHash=$oldHash;ParentId=$oldProcess.Id;ParentStart=$oldProcess.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
     $helper=Join-Path $stage 'updater.ps1'
     [IO.File]::WriteAllText($helper,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
     $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru

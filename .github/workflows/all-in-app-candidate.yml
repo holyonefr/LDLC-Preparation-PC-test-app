@@ -4,7 +4,7 @@ on:
   push:
     branches: [codex/all-in-app-update-20261214]
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-2022
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           lfs: true
-          persist-credentials: false
+          persist-credentials: true
       - name: Native Windows build with local edition identity
         shell: powershell
         run: |
@@ -69,8 +69,32 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
+          . ./tools/PreparationUpdate.Build.ps1
+          . ./modules/89.AutoUpdate.ps1
+          $identity=Get-PreparationUpdateBuildIdentity -Root (Get-Location).Path
+          foreach($exe in @(Get-ChildItem dist/*.exe)){Assert-PreparationUpdateExecutable -Path $exe.FullName -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$exe.VersionInfo.FileVersion)}
           $files=@(Get-ChildItem dist/*.exe | ForEach-Object { @{Name=$_.Name;Version=$_.VersionInfo.FileVersion;Sha256=(Get-FileHash -LiteralPath $_.FullName).Hash} })
-          @{Commit=(git rev-parse HEAD);Repository=$env:GITHUB_REPOSITORY;Files=$files;Scope='Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation, no production dashboard writes, update trust remains unconfigured'} | ConvertTo-Json -Depth 6 | Set-Content artifacts/candidate-validation.json -Encoding UTF8
+          @{Commit=(git rev-parse HEAD);NativeBuildRunId=$env:GITHUB_RUN_ID;Repository=$env:GITHUB_REPOSITORY;Files=$files;CandidateTests=@(Get-ChildItem artifacts/candidate-tests/*.log | ForEach-Object BaseName);Scope='Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation, no production dashboard writes, update trust remains unconfigured'} | ConvertTo-Json -Depth 6 | Set-Content artifacts/candidate-validation.json -Encoding UTF8
+      - name: Preserve validated EXEs on the candidate branch only
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REF_NAME -cne 'codex/all-in-app-update-20261214'){throw 'Only the isolated candidate branch can receive build artifacts.'}
+          $remote=(git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME") -split '\s+'
+          if($remote[0] -ne $env:GITHUB_SHA){Write-Host 'Superseded candidate: artifacts retained in this run, no branch write.'; exit 0}
+          New-Item -ItemType Directory -Force evidence/all-in-app-2026-12-14 | Out-Null
+          Copy-Item artifacts/candidate-validation.json evidence/all-in-app-2026-12-14/windows-validation.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          foreach($file in @(Get-ChildItem dist -File | Where-Object {$_.Extension -in @('.exe','.config','.ps1') -or $_.Name -eq 'SHA256SUMS.txt'})){git add -- $file.FullName}
+          git add -- evidence/all-in-app-2026-12-14/windows-validation.json
+          git diff --cached --quiet
+          if($LASTEXITCODE -eq 1){
+            git commit -m 'Build Windows-validated candidate [skip ci]'
+            if($LASTEXITCODE -ne 0){throw 'Candidate artifact commit failed'}
+            git push origin "HEAD:refs/heads/$env:GITHUB_REF_NAME"
+            if($LASTEXITCODE -ne 0){throw 'Candidate artifact push failed'}
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

@@ -24,6 +24,27 @@ function Read-PreparationSignedUpdate {
     return $m
 }
 
+function Assert-PreparationUpdateExecutable {
+    param([string]$Path, [string]$Edition, [string]$Repository, [version]$Version)
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if (-not $info.FileVersion -or [version]$info.FileVersion -ne $Version) { throw 'Version du binaire differente du manifeste signe.' }
+    if ($info.ProductName -ceq 'LDLC Preparation PC ADDON') {
+        $actualEdition='ADDON'; $actualRepository='holyonefr/LDLC-Preparation-Addon'
+    } else {
+        # Reflection-only reads attributes without running foreign code or its
+        # attribute constructors. It is intentionally the Windows Framework API.
+        $assembly = [Reflection.Assembly]::ReflectionOnlyLoad([IO.File]::ReadAllBytes($Path))
+        $metadata = @{}
+        foreach ($attribute in $assembly.GetCustomAttributesData()) {
+            if ($attribute.AttributeType.FullName -eq 'System.Reflection.AssemblyMetadataAttribute') {
+                $metadata[[string]$attribute.ConstructorArguments[0].Value] = [string]$attribute.ConstructorArguments[1].Value
+            }
+        }
+        $actualEdition=$metadata.AllInAppEdition; $actualRepository=$metadata.AllInAppRepository
+    }
+    if ($actualEdition -cne $Edition -or $actualRepository -cne $Repository) { throw 'Identite interne du binaire incompatible avec cette edition.' }
+}
+
 function Receive-PreparationUpdateFile {
     param([string]$Url, [string]$Path, [long]$ExpectedSize, $ProgressBar)
     $request = [Net.HttpWebRequest]::Create($Url)
@@ -68,12 +89,15 @@ function Install-PreparationUpdateTransaction {
         if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres remplacement en echec.' }
         return $backup
     } catch {
+        $failure = $_
         if ($moved) {
-            if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction Stop }
-            Move-Item -LiteralPath $backup -Destination $Target -ErrorAction Stop
+            try {
+                if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction Stop }
+                Move-Item -LiteralPath $backup -Destination $Target -ErrorAction Stop
+            } catch { throw ('Restauration impossible. Ancienne version conservee : ' + $backup + '. ' + $_.Exception.Message) }
         }
-        throw
-    } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force } }
+        throw $failure
+    } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } }
 }
 
 function Start-PreparationAutoUpdate {
@@ -125,7 +149,8 @@ function Start-PreparationAutoUpdate {
         $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
         Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
         if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
-        $job = @{ Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
+        Assert-PreparationUpdateExecutable -Path $downloaded -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$manifest.Version)
+        $job = @{ Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version; Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
         $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
         $helper = Get-PreparationUpdateHelper
         $helperPath = Join-Path $stage 'updater.ps1'
@@ -144,7 +169,7 @@ function Start-PreparationAutoUpdate {
 }
 
 function Get-PreparationUpdateHelper {
-    return '${ErrorActionPreference} = "Stop"' + "`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
+    return '${ErrorActionPreference} = "Stop"' + "`n" + 'function Assert-PreparationUpdateExecutable {' + ${function:Assert-PreparationUpdateExecutable}.ToString() + "`n}`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
 $root = $PSScriptRoot
 $job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
 $lock = $null; $held = $false; $backup = $null
@@ -157,6 +182,7 @@ try {
     try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
     if ((Get-FileHash -LiteralPath $job.Downloaded -Algorithm SHA256).Hash -ine $job.Hash) { throw 'Binaire corrompu avant autotest.' }
+    Assert-PreparationUpdateExecutable -Path $job.Downloaded -Edition $job.Edition -Repository $job.Repository -Version ([version]$job.Version)
     # Every supported edition has a side-effect-free SelfTest startup contract.
     $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
     if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }

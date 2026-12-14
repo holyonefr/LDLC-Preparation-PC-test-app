@@ -1,5 +1,5 @@
-function Add-PreparationUpdateIdentity {
-    param([string]$Content, [string]$Root)
+function Get-PreparationUpdateBuildIdentity {
+    param([string]$Root)
     $repository = (& git -C $Root remote get-url origin).Trim() -replace '^https://github.com/', '' -replace '\.git$', ''
     $editions = @{
         'holyonefr/LDLC-Preparation'='LDLC'
@@ -26,7 +26,12 @@ function Add-PreparationUpdateIdentity {
             } finally { $rsa.Dispose() }
         }
     }
-    $identity = @{ Edition=$editions[$repository]; Repository=$repository; ReleaseRepository=$releaseRepository; PublicKeyXml=$key } | ConvertTo-Json -Compress
+    return [pscustomobject]@{ Edition=$editions[$repository]; Repository=$repository; ReleaseRepository=$releaseRepository; PublicKeyXml=$key }
+}
+
+function Add-PreparationUpdateIdentity {
+    param([string]$Content, [string]$Root)
+    $identity = Get-PreparationUpdateBuildIdentity -Root $Root | ConvertTo-Json -Compress
     $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($identity))
     return $Content.Replace('$script:PreparationUpdateIdentity = $null', ('$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $base64 + ''')) | ConvertFrom-Json'))
 }

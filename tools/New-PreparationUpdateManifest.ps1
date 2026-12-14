@@ -21,6 +21,8 @@ $payload=[ordered]@{
     Size=(Get-Item -LiteralPath $path).Length;Sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     ExpiresUtc=$ExpiresUtc.ToUniversalTime().ToString('o')
 }
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'modules/89.AutoUpdate.ps1')
+Assert-PreparationUpdateExecutable -Path $path -Edition $Edition -Repository $repos[$Edition] -Version ([version]$version)
 $bytes=[Text.Encoding]::UTF8.GetBytes(($payload|ConvertTo-Json -Compress))
 $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider
 try {

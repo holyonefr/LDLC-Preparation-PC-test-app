@@ -20,10 +20,10 @@ function Get-PreparationSettingsCrash {
         if ([IO.Path]::GetFileName([string]$app) -ine 'SystemSettings.exe') { continue }
         [pscustomobject]@{
             TimeCreated=$event.TimeCreated; RecordId=$event.RecordId; EventId=$event.Id
-            Provider=$event.ProviderName; Application=$app; ApplicationVersion=$data.AppVersion
+            Provider=$event.ProviderName; Application=$app; ApplicationVersion=$(if ($data.AppVersion) {$data.AppVersion} else {$data.P2})
             Module=$(if ($data.ModuleName) {$data.ModuleName} else {$data.P4}); ModuleVersion=$(if ($data.ModuleVersion) {$data.ModuleVersion} else {$data.P5})
             ExceptionCode=$(if ($data.ExceptionCode) {$data.ExceptionCode} else {$data.P7}); FaultingOffset=$(if ($data.FaultingOffset) {$data.FaultingOffset} else {$data.P8})
-            ProcessId=$data.ProcessId; ReportId=$data.IntegratorReportId
+            ProcessId=$data.ProcessId; ReportId=$(if ($data.IntegratorReportId) {$data.IntegratorReportId} else {$data.ReportId})
             Data=$data
         }
     }

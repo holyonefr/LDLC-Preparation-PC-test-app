@@ -1,6 +1,6 @@
 ﻿# Historical Chrome taskbar preparation, restored at the user's request.
 # Reference: LDLC 32034cc^ / 3aec296, Invoke-LDLCChromeTaskbarPinBeforeWindowsUpdate.
-# Write the Append layout and refresh Explorer; no UIA menu or pin-confirmation timeout.
+# Write the Append layout and notify the shell without killing Explorer.
 # A prepared layout is not proof that Windows displayed the pin on every device.
 function Invoke-LDLCChromeTaskbarPin {
     param(
