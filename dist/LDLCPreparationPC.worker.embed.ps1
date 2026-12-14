@@ -11040,7 +11040,8 @@ function Get-PreparationWindowsUpdateSnapshot {
     param([datetime]$Deadline)
     $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
     $session = New-Object -ComObject Microsoft.Update.Session
-    if ($systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=$true; Busy=[bool]$session.CreateUpdateInstaller().IsBusy; Remaining=0 } }
+    $installerBusy=[bool]$session.CreateUpdateInstaller().IsBusy
+    if ($installerBusy -or $systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=[bool]$systemInfo.RebootRequired; Busy=$installerBusy; Remaining=$(if($installerBusy){-1}else{0}) } }
     $searcher = $session.CreateUpdateSearcher()
     $job = $null
     try {
@@ -11062,6 +11063,16 @@ function Get-PreparationWindowsUpdateSnapshot {
     }
 }
 
+function Test-PreparationWindowsUpdateBusyError {
+    param($ErrorRecord)
+    $exception=$ErrorRecord.Exception
+    while($exception){
+        if(('{0:X8}' -f ([int]$exception.HResult)) -in @('80240009','80240016')){return $true}
+        $exception=$exception.InnerException
+    }
+    return $false
+}
+
 function Wait-PreparationWindowsUpdateCompletion {
     param([ValidateRange(1,7200)][int]$TimeoutSeconds=1800, [ValidateRange(1,30000)][int]$PollMilliseconds=10000)
     # Observe the existing native update request. Never start a competing installer,
@@ -11070,7 +11081,11 @@ function Wait-PreparationWindowsUpdateCompletion {
     $confirmedEmpty=0
     while ([datetime]::UtcNow -lt $deadline) {
         Stop-IfRequested
-        $state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline
+        try {$state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline}
+        catch {
+            if(-not (Test-PreparationWindowsUpdateBusyError $_)){throw}
+            $state=[pscustomobject]@{RebootRequired=$false;Busy=$true;Remaining=-1}
+        }
         if ($state.RebootRequired -and -not $state.Busy) {
             $script:PendingReboot=$true
             Write-Warn 'Windows Update : redemarrage requis ; verification finale des mises a jour a reprendre apres redemarrage.'
@@ -11078,7 +11093,8 @@ function Wait-PreparationWindowsUpdateCompletion {
         }
         if (-not $state.Busy -and $state.Remaining -eq 0) { $confirmedEmpty++ } else { $confirmedEmpty=0 }
         if ($confirmedEmpty -ge 2) { Write-Info 'Windows Update : aucune mise a jour logicielle obligatoire restante, installation inactive.'; return }
-        Write-ProgressFile 98 ('Verification Windows Update : ' + $state.Remaining + ' mise(s) a jour restante(s), installation active=' + $state.Busy)
+        $message=if($state.Remaining -lt 0){'Windows Update : operation Windows en cours, attente de sa fin...'}else{'Windows Update : '+$state.Remaining+' mise(s) a jour restante(s), verification en cours...'}
+        Write-ProgressFile 98 $message
         Start-Sleep -Milliseconds $PollMilliseconds
     }
     throw 'Windows Update non termine dans le delai de verification (30 minutes par defaut). Preparation non validee ; les services Windows continuent normalement.'
@@ -11098,6 +11114,21 @@ function Confirm-PreparationDefaultApplications {
             Write-Warn ('[FINAL-CHECK] '+$application+' : verification finale impossible. '+$_.Exception.Message)
         }
     }
+}
+
+function Enter-PreparationExecutionLock {
+    $lock=New-Object Threading.Mutex($false, 'Global\AllInAppPreparationBusy')
+    $held=$false
+    try {
+        try {$held=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        if(-not $held){throw 'Une preparation ou une mise a jour All in App est deja active sur ce PC.'}
+        return $lock
+    }catch{$lock.Dispose();throw}
+}
+
+function Exit-PreparationExecutionLock {
+    param($Lock)
+    if($Lock){try{$Lock.ReleaseMutex()}finally{$Lock.Dispose()}}
 }
 # region Module: 90.Workflow.ps1
 # Main preparation workflow.
@@ -11455,9 +11486,11 @@ function Invoke-LDLCPreparation {
     Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
+    $executionLock = $null
     $wuLaunch = $null
 
     try {
+        $executionLock = Enter-PreparationExecutionLock
         Clear-Host
         Write-Section "PREPARATION DU POSTE"
 
@@ -11663,27 +11696,29 @@ function Invoke-LDLCPreparation {
     }
     finally {
         try {
-            if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
-                Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+            try {
+                if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
+                    Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+                }
             }
-        }
-        catch {
-            Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
-        }
-        if (-not $script:PreparationChecksPerformed) {
-            try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
-        }
-        if ($script:LDLCWorkflowStatus -in @('success','warning')) {
-            if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
-            elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
-        }
-        if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
-            Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
-            if (Test-LDLCTelemetryDisabled) {
-                $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
-                Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+            catch {
+                Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
             }
-        }
+            if (-not $script:PreparationChecksPerformed) {
+                try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
+            }
+            if ($script:LDLCWorkflowStatus -in @('success','warning')) {
+                if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
+                elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
+            }
+            if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
+                Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
+                if (Test-LDLCTelemetryDisabled) {
+                    $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
+                    Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+                }
+            }
+        } finally { Exit-PreparationExecutionLock -Lock $executionLock }
     }
 }
 
@@ -11698,6 +11733,7 @@ function Read-PreparationSignedUpdate {
     $bytes = [Convert]::FromBase64String($signed.Payload)
     if ($bytes.Length -gt 16384) { throw 'Manifeste trop volumineux.' }
     $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+    $rsa.PersistKeyInCsp=$false
     try {
         $rsa.FromXmlString($Identity.PublicKeyXml)
         if ($rsa.KeySize -lt 3072 -or -not $rsa.VerifyData($bytes, 'SHA256', [Convert]::FromBase64String($signed.Signature))) { throw 'Signature de mise a jour invalide.' }
@@ -11790,6 +11826,15 @@ function Install-PreparationUpdateTransaction {
     } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } }
 }
 
+function Test-PreparationExecutionBusy {
+    $lock=New-Object Threading.Mutex($false, 'Global\AllInAppPreparationBusy')
+    $held=$false
+    try {
+        try {$held=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        return (-not $held)
+    }finally{if($held){$lock.ReleaseMutex()};$lock.Dispose()}
+}
+
 function Start-PreparationAutoUpdate {
     # Called only by the interactive main UI after obtaining the preparation mutex,
     # before its worker exists. Workers/tests/preview never reach this hook.
@@ -11798,6 +11843,7 @@ function Start-PreparationAutoUpdate {
     $stage = $null; $form = $null
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        if (Test-PreparationExecutionBusy) { Write-Info 'Preparation active : aucune mise a jour proposee.'; return $false }
         $target = Get-LDLCEntryPointPath
         $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
         # Querying GitHub itself is the Internet check: ICMP/captive portal probes
@@ -11862,7 +11908,7 @@ function Get-PreparationUpdateHelper {
     return '${ErrorActionPreference} = "Stop"' + "`n" + 'function Assert-PreparationUpdateExecutable {' + ${function:Assert-PreparationUpdateExecutable}.ToString() + "`n}`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
 $root = $PSScriptRoot
 $job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
-$lock = $null; $held = $false; $backup = $null
+$lock = $null; $held = $false; $backup = $null; $busyLock=$null; $busyHeld=$false
 try {
     $parent = Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
     if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart) {
@@ -11871,6 +11917,9 @@ try {
     $lock = New-Object Threading.Mutex($false, 'LDLC_PREPTOOL_MUTEX')
     try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
+    $busyLock=New-Object Threading.Mutex($false, 'Global\AllInAppPreparationBusy')
+    try {$busyHeld=$busyLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$busyHeld=$true}
+    if(-not $busyHeld){throw 'Un worker de preparation est toujours actif ; mise a jour annulee.'}
     if ((Get-FileHash -LiteralPath $job.Downloaded -Algorithm SHA256).Hash -ine $job.Hash) { throw 'Binaire corrompu avant autotest.' }
     Assert-PreparationUpdateExecutable -Path $job.Downloaded -Edition $job.Edition -Repository $job.Repository -Version ([version]$job.Version)
     # Every supported edition has a side-effect-free SelfTest startup contract.
@@ -11879,6 +11928,7 @@ try {
     if ($probe.ExitCode -ne 0) { throw ('Autotest du nouveau binaire en echec : ' + $probe.ExitCode) }
     $backup = Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash
     $lock.ReleaseMutex(); $held=$false
+    $busyLock.ReleaseMutex(); $busyHeld=$false
     try {
         $launched = Start-Process -FilePath $job.Target -WorkingDirectory (Split-Path -Parent $job.Target) -PassThru -ErrorAction Stop
         if ($launched.WaitForExit(3000) -and $launched.ExitCode -ne 0) { throw ('Demarrage en echec : ' + $launched.ExitCode) }
@@ -11886,9 +11936,12 @@ try {
     catch {
         try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
         if (-not $held) { throw 'Nouvelle instance active ; restauration differee. Sauvegarde conservee.' }
+        try {$busyHeld=$busyLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$busyHeld=$true}
+        if(-not $busyHeld){throw 'Preparation active ; restauration differee. Sauvegarde conservee.'}
         Remove-Item -LiteralPath $job.Target -Force
         Move-Item -LiteralPath $backup -Destination $job.Target
         $lock.ReleaseMutex(); $held=$false
+        $busyLock.ReleaseMutex(); $busyHeld=$false
         Start-Process -FilePath $job.Target
         throw
     }
@@ -11897,12 +11950,14 @@ try {
     try { [IO.File]::AppendAllText(($job.Target+'.update-error.log'), ([datetime]::UtcNow.ToString('o')+' '+$failure+[Environment]::NewLine)) } catch {}
     if ($held -and (Test-Path -LiteralPath $job.Target) -and (Get-FileHash -LiteralPath $job.Target -Algorithm SHA256).Hash -ieq $job.ExpectedOldHash) {
         $lock.ReleaseMutex(); $held=$false
+        if($busyHeld){$busyLock.ReleaseMutex();$busyHeld=$false}
         try { Start-Process -FilePath $job.Target -ErrorAction Stop | Out-Null } catch {}
     }
     Add-Type -AssemblyName System.Windows.Forms
     [void][Windows.Forms.MessageBox]::Show(('Mise a jour interrompue : ' + $failure + '. Sauvegarde : ' + $backup), 'All in App')
 } finally {
     if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
+    if($busyHeld){$busyLock.ReleaseMutex()};if($busyLock){$busyLock.Dispose()}
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 '@
