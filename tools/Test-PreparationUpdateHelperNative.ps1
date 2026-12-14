@@ -5,11 +5,11 @@ if($env:OS -ne 'Windows_NT'){throw 'Windows required for the native helper test.
 $root=Join-Path ([IO.Path]::GetTempPath()) ("AllInApp-Native-'USB-"+[guid]::NewGuid().ToString('N'))
 $stage=Join-Path $root 'stage';$usb=Join-Path $root 'usb'
 [void](New-Item -ItemType Directory -Path $stage,$usb -Force)
-$helperProcess=$null;$oldProcess=$null
+$helperProcess=$null;$oldProcess=$null;$busyProcess=$null;$orphanHandle=$null
 try {
     $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $oldSource=Join-Path $root 'old.cs';$newSource=Join-Path $root 'new.cs'
-    [IO.File]::WriteAllText($oldSource,'class Fixture { static int Main(string[] args) { System.Threading.Thread.Sleep(2000); return 0; } }')
+    [IO.File]::WriteAllText($oldSource,'class Fixture { static int Main(string[] args) { if(args.Length>0 && args[0]=="-HoldPreparation") { using(var m=new System.Threading.Mutex(false,"Global\\AllInAppPreparationBusy")) { if(!m.WaitOne(0)) return 3; System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"busy-ready.txt"),"ready"); try { System.Threading.Thread.Sleep(30000); } finally { m.ReleaseMutex(); } } return 0; } System.Threading.Thread.Sleep(2000); return 0; } }')
     [IO.File]::WriteAllText($newSource,'[assembly:System.Reflection.AssemblyVersion("9.0.0.0")][assembly:System.Reflection.AssemblyFileVersion("9.0.0.0")][assembly:System.Reflection.AssemblyMetadata("AllInAppEdition","LDLC")][assembly:System.Reflection.AssemblyMetadata("AllInAppRepository","holyonefr/LDLC-Preparation")] class Fixture { static int Main(string[] args) { if (args.Length > 0 && args[0] == "-SelfTest") return 0; System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"new"); return 0; } }')
     $target=Join-Path $usb "Numerik's portable.exe";$downloaded=Join-Path $stage 'candidate.exe'
     & $csc /nologo /target:exe "/out:$target" $oldSource
@@ -19,6 +19,14 @@ try {
     Assert-PreparationUpdateExecutable -Path $downloaded -Edition LDLC -Repository holyonefr/LDLC-Preparation -Version ([version]'9.0.0.0')
     $rejected=$false; try { Assert-PreparationUpdateExecutable -Path $downloaded -Edition NUMERIKS -Repository holyonefr/Numerik-s-Preparation-PC -Version ([version]'9.0.0.0') } catch { $rejected=$true }
     if (-not $rejected) { throw 'Binary cross-edition substitution accepted' }
+    $busyProcess=Start-Process -FilePath $target -ArgumentList '-HoldPreparation' -PassThru -WindowStyle Hidden
+    $deadline=[datetime]::UtcNow.AddSeconds(10)
+    while(-not (Test-Path -LiteralPath (Join-Path $usb 'busy-ready.txt')) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+    if(-not (Test-Path -LiteralPath (Join-Path $usb 'busy-ready.txt'))){throw 'Busy-worker fixture not ready'}
+    if(-not (Test-PreparationExecutionBusy)){throw 'Orphaned preparation worker was not detected'}
+    $orphanHandle=[Threading.Mutex]::OpenExisting('Global\AllInAppPreparationBusy')
+    $busyProcess.Kill();$busyProcess.WaitForExit()
+    if(Test-PreparationExecutionBusy){throw 'Abandoned preparation lock falsely blocks future work'}
     $oldHash=(Get-FileHash -LiteralPath $target).Hash;$newHash=(Get-FileHash -LiteralPath $downloaded).Hash
     $settings=Join-Path $usb 'settings.json';[IO.File]::WriteAllText($settings,'keep')
     $oldProcess=Start-Process -FilePath $target -PassThru
@@ -35,8 +43,9 @@ try {
     if([IO.File]::ReadAllText($settings) -ne 'keep'){throw 'Settings changed'}
     if([IO.File]::ReadAllText((Join-Path $usb 'started.txt')) -ne 'new'){throw 'Updated executable did not restart'}
     if(Test-Path -LiteralPath $stage){throw 'Private stage not cleaned'}
-    Write-Host 'Native independent helper passed: running parent awaited, real EXE replacement, exact backup, SelfTest, automatic restart, settings preserved, apostrophe/spaces path, stage cleanup. Disk folder simulates USB; no removable device used.'
+    Write-Host 'Native independent helper passed: orphaned-worker guard and abandoned-lock recovery, running parent awaited, real EXE replacement, exact backup, SelfTest, automatic restart, settings preserved, apostrophe/spaces path, stage cleanup. Disk folder simulates USB; no removable device used.'
 } finally {
-    foreach($process in @($helperProcess,$oldProcess)){if($process -and -not $process.HasExited){$process.Kill();$process.WaitForExit()};if($process){$process.Dispose()}}
+    foreach($process in @($helperProcess,$oldProcess,$busyProcess)){if($process -and -not $process.HasExited){$process.Kill();$process.WaitForExit()};if($process){$process.Dispose()}}
+    if($orphanHandle){$orphanHandle.Dispose()}
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

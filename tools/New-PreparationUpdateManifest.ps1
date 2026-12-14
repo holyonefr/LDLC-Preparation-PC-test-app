@@ -25,6 +25,7 @@ $payload=[ordered]@{
 Assert-PreparationUpdateExecutable -Path $path -Edition $Edition -Repository $repos[$Edition] -Version ([version]$version)
 $bytes=[Text.Encoding]::UTF8.GetBytes(($payload|ConvertTo-Json -Compress))
 $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider
+$rsa.PersistKeyInCsp=$false
 try {
     $rsa.FromXmlString([IO.File]::ReadAllText((Resolve-Path -LiteralPath $PrivateKeyXmlPath).Path))
     if ($rsa.KeySize -lt 3072 -or $rsa.PublicOnly) { throw 'Cle privee RSA 3072 bits minimum requise.' }

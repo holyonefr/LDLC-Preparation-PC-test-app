@@ -354,9 +354,11 @@ function Invoke-LDLCPreparation {
     Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
+    $executionLock = $null
     $wuLaunch = $null
 
     try {
+        $executionLock = Enter-PreparationExecutionLock
         Clear-Host
         Write-Section "PREPARATION DU POSTE"
 
@@ -562,27 +564,29 @@ function Invoke-LDLCPreparation {
     }
     finally {
         try {
-            if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
-                Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+            try {
+                if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
+                    Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+                }
             }
-        }
-        catch {
-            Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
-        }
-        if (-not $script:PreparationChecksPerformed) {
-            try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
-        }
-        if ($script:LDLCWorkflowStatus -in @('success','warning')) {
-            if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
-            elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
-        }
-        if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
-            Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
-            if (Test-LDLCTelemetryDisabled) {
-                $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
-                Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+            catch {
+                Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
             }
-        }
+            if (-not $script:PreparationChecksPerformed) {
+                try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
+            }
+            if ($script:LDLCWorkflowStatus -in @('success','warning')) {
+                if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
+                elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
+            }
+            if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
+                Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
+                if (Test-LDLCTelemetryDisabled) {
+                    $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
+                    Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+                }
+            }
+        } finally { Exit-PreparationExecutionLock -Lock $executionLock }
     }
 }
 

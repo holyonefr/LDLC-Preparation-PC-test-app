@@ -10,6 +10,7 @@ function Stop-IfRequested {if($script:cancel){throw 'LDLC_STOP_REQUESTED'}}
 function Start-Sleep {param($Milliseconds)}
 function Get-PreparationWindowsUpdateSnapshot {
     param($Deadline)
+    if($script:busyErrorsLeft -gt 0){$script:busyErrorsLeft--;throw [Runtime.InteropServices.COMException]::new('Windows operation already in progress', -2145124343)}
     $index=[math]::Min($script:index,$script:states.Count-1);$script:index++
     if($script:queryFailure){throw 'WUA query denied'}
     return $script:states[$index]
@@ -23,6 +24,10 @@ $script:index=0;$script:states=@((State $true 0 $true),(State $false 0 $true));$
 Wait-PreparationWindowsUpdateCompletion -PollMilliseconds 1
 Assert ($script:index -eq 2) 'Pending reboot bypassed active installation'
 Assert ($script:PendingReboot -and $script:warnings -eq 1) 'Reboot dependency lost'
+$script:index=0;$script:warnings=0;$script:busyErrorsLeft=2;$script:states=@((State $false 0),(State $false 0))
+Wait-PreparationWindowsUpdateCompletion -PollMilliseconds 1
+Assert ($script:busyErrorsLeft -eq 0 -and $script:index -eq 2) 'Transient WUA busy not awaited'
+Assert ($script:warnings -eq 0) 'Transient WUA busy became a false warning'
 $script:queryFailure=$true;$failed=$false
 try{Wait-PreparationWindowsUpdateCompletion -PollMilliseconds 1}catch{$failed=$true}
 Assert $failed 'Unreadable WUA state became success'

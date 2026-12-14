@@ -76,7 +76,8 @@ function Get-PreparationWindowsUpdateSnapshot {
     param([datetime]$Deadline)
     $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
     $session = New-Object -ComObject Microsoft.Update.Session
-    if ($systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=$true; Busy=[bool]$session.CreateUpdateInstaller().IsBusy; Remaining=0 } }
+    $installerBusy=[bool]$session.CreateUpdateInstaller().IsBusy
+    if ($installerBusy -or $systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=[bool]$systemInfo.RebootRequired; Busy=$installerBusy; Remaining=$(if($installerBusy){-1}else{0}) } }
     $searcher = $session.CreateUpdateSearcher()
     $job = $null
     try {
@@ -98,6 +99,16 @@ function Get-PreparationWindowsUpdateSnapshot {
     }
 }
 
+function Test-PreparationWindowsUpdateBusyError {
+    param($ErrorRecord)
+    $exception=$ErrorRecord.Exception
+    while($exception){
+        if(('{0:X8}' -f ([int]$exception.HResult)) -in @('80240009','80240016')){return $true}
+        $exception=$exception.InnerException
+    }
+    return $false
+}
+
 function Wait-PreparationWindowsUpdateCompletion {
     param([ValidateRange(1,7200)][int]$TimeoutSeconds=1800, [ValidateRange(1,30000)][int]$PollMilliseconds=10000)
     # Observe the existing native update request. Never start a competing installer,
@@ -106,7 +117,11 @@ function Wait-PreparationWindowsUpdateCompletion {
     $confirmedEmpty=0
     while ([datetime]::UtcNow -lt $deadline) {
         Stop-IfRequested
-        $state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline
+        try {$state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline}
+        catch {
+            if(-not (Test-PreparationWindowsUpdateBusyError $_)){throw}
+            $state=[pscustomobject]@{RebootRequired=$false;Busy=$true;Remaining=-1}
+        }
         if ($state.RebootRequired -and -not $state.Busy) {
             $script:PendingReboot=$true
             Write-Warn 'Windows Update : redemarrage requis ; verification finale des mises a jour a reprendre apres redemarrage.'
@@ -114,7 +129,8 @@ function Wait-PreparationWindowsUpdateCompletion {
         }
         if (-not $state.Busy -and $state.Remaining -eq 0) { $confirmedEmpty++ } else { $confirmedEmpty=0 }
         if ($confirmedEmpty -ge 2) { Write-Info 'Windows Update : aucune mise a jour logicielle obligatoire restante, installation inactive.'; return }
-        Write-ProgressFile 98 ('Verification Windows Update : ' + $state.Remaining + ' mise(s) a jour restante(s), installation active=' + $state.Busy)
+        $message=if($state.Remaining -lt 0){'Windows Update : operation Windows en cours, attente de sa fin...'}else{'Windows Update : '+$state.Remaining+' mise(s) a jour restante(s), verification en cours...'}
+        Write-ProgressFile 98 $message
         Start-Sleep -Milliseconds $PollMilliseconds
     }
     throw 'Windows Update non termine dans le delai de verification (30 minutes par defaut). Preparation non validee ; les services Windows continuent normalement.'
@@ -134,4 +150,19 @@ function Confirm-PreparationDefaultApplications {
             Write-Warn ('[FINAL-CHECK] '+$application+' : verification finale impossible. '+$_.Exception.Message)
         }
     }
+}
+
+function Enter-PreparationExecutionLock {
+    $lock=New-Object Threading.Mutex($false, 'Global\AllInAppPreparationBusy')
+    $held=$false
+    try {
+        try {$held=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        if(-not $held){throw 'Une preparation ou une mise a jour All in App est deja active sur ce PC.'}
+        return $lock
+    }catch{$lock.Dispose();throw}
+}
+
+function Exit-PreparationExecutionLock {
+    param($Lock)
+    if($Lock){try{$Lock.ReleaseMutex()}finally{$Lock.Dispose()}}
 }
