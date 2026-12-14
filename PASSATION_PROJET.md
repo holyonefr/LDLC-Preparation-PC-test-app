@@ -1,4 +1,8 @@
-﻿# Affichage dynamique - 2.6.21 - 25 octobre 2026
+﻿# Candidat transversal du 14 décembre 2026
+
+Voir [ALL_IN_APP_2026-12-14.md](ALL_IN_APP_2026-12-14.md). Sources en cours de validation ; aucune livraison stable déclarée.
+
+# Affichage dynamique - 2.6.21 - 25 octobre 2026
 
 Voir UI_DISPLAY_2026-10-25.md : recalcul DPI/resolution, tests Windows passes,
 EXE regenere et preuves locales. Pas de preparation complete ni changement

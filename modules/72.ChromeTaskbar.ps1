@@ -53,13 +53,7 @@ function Invoke-LDLCChromeTaskbarPin {
 
     try {
         Stop-IfRequested
-        Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 1000
-        Start-Process explorer
-        Start-Sleep -Milliseconds 1800
-        Stop-IfRequested
-        Close-LDLCExplorerFileWindows
-        Write-Info "Relance Explorer effectuee sans fenetre Accueil."
+        Send-PreparationShellRefresh
     }
     catch {
         if (Test-LDLCStopRequestError $_) { throw }

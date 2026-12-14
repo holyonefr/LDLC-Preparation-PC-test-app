@@ -1407,12 +1407,7 @@ function Set-LDLCTaskbarOptionsWithRegistry {
 
     if ($changed) {
         try {
-            Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 800
-            Start-Process explorer
-            Start-Sleep -Milliseconds 1400
-            Close-LDLCExplorerFileWindows
-            Write-Info "[TASKBAR] Explorer relance pour appliquer les options."
+            Send-PreparationShellRefresh
         }
         catch {
             Write-Warn "[TASKBAR] Relance Explorer impossible : $($_.Exception.Message)"

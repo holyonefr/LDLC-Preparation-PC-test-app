@@ -1,0 +1,118 @@
+# Shared completion checks. Event data is evidence, never inferred from an address.
+function Start-PreparationCompletionTracking {
+    $script:PreparationStartedAt = Get-Date
+    $script:PreparationErrors = 0
+    $script:PreparationWarnings = 0
+}
+
+function Get-PreparationSettingsCrash {
+    param([datetime]$Since)
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1000,1001; StartTime=$Since } -ErrorAction Stop)
+    foreach ($event in $events) {
+        [xml]$xml = $event.ToXml()
+        $data = @{}
+        foreach ($item in $xml.Event.EventData.Data) { if ($item.Name) { $data[[string]$item.Name] = [string]$item.'#text' } }
+        # Application Error uses AppName; WER uses P1. Do not match the free text
+        # message (which can mention Settings as an unrelated path).
+        $app = if ($data.ContainsKey('AppName')) { $data.AppName } else { $data.P1 }
+        if ([IO.Path]::GetFileName([string]$app) -ine 'SystemSettings.exe') { continue }
+        [pscustomobject]@{
+            TimeCreated=$event.TimeCreated; RecordId=$event.RecordId; EventId=$event.Id
+            Provider=$event.ProviderName; Application=$app; ApplicationVersion=$data.AppVersion
+            Module=$data.ModuleName; ModuleVersion=$data.ModuleVersion
+            ExceptionCode=$data.ExceptionCode; FaultingOffset=$data.FaultingOffset
+            ProcessId=$data.ProcessId; ReportId=$data.IntegratorReportId
+            Data=$data
+        }
+    }
+}
+
+function Complete-PreparationChecks {
+    Write-ProgressFile 98 'Verification des resultats et des incidents Windows...'
+    try {
+        $crashes = @(Get-PreparationSettingsCrash -Since $script:PreparationStartedAt)
+        $report = [ordered]@{ StartedAt=$script:PreparationStartedAt; CheckedAt=(Get-Date); Crashes=$crashes }
+        $path = Join-Path (Get-LDLCRuntimeRoot) ('Settings-diagnostic-' + $script:PreparationStartedAt.ToString('yyyyMMdd-HHmmss') + '.json')
+        $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding UTF8 -ErrorAction Stop
+        if ($crashes.Count) {
+            # A temporal correlation alone does not establish a cause or an essential
+            # failure. Failed required operations are recorded separately as errors.
+            Write-Warn ('SystemSettings.exe a plante pendant la preparation. Rapport : ' + $path)
+        }
+    } catch {
+        # No matching events is normal (Get-WinEvent NoMatchingEventsFound).
+        if ($_.FullyQualifiedErrorId -notmatch 'NoMatchingEventsFound') {
+            Write-Warn ('Diagnostic des evenements Windows indisponible : ' + $_.Exception.Message)
+        }
+    }
+    if ($script:PreparationErrors -gt 0) { return 'failed' }
+    if ($script:PreparationWarnings -gt 0) { return 'warning' }
+    return 'success'
+}
+
+function Send-PreparationShellRefresh {
+    # Notify the existing shell, without killing Explorer or any Settings host.
+    if (-not ('PreparationShellNotify' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class PreparationShellNotify {
+    [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint e, uint f, IntPtr a, IntPtr b);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr w, uint m, IntPtr p, string s, uint flags, uint timeout, out IntPtr result);
+}
+'@
+    }
+    $result = [IntPtr]::Zero
+    [void][PreparationShellNotify]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, 'TraySettings', 2, 2000, [ref]$result)
+    [PreparationShellNotify]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+    Write-Info 'Notification des reglages envoyee au shell ; aucun processus systeme arrete. Le layout peut necessiter une nouvelle session Windows.'
+}
+
+function Get-PreparationWindowsUpdateSnapshot {
+    param([datetime]$Deadline)
+    $systemInfo = New-Object -ComObject Microsoft.Update.SystemInfo
+    $session = New-Object -ComObject Microsoft.Update.Session
+    if ($systemInfo.RebootRequired) { return [pscustomobject]@{ RebootRequired=$true; Busy=[bool]$session.CreateUpdateInstaller().IsBusy; Remaining=0 } }
+    $searcher = $session.CreateUpdateSearcher()
+    $job = $null
+    try {
+        $job = $searcher.BeginSearch("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'", $null, $null)
+        while (-not $job.IsCompleted) {
+            Stop-IfRequested
+            if ([datetime]::UtcNow -ge $Deadline) { throw 'Delai de recherche Windows Update depasse.' }
+            Start-Sleep -Milliseconds 500
+        }
+        $result = $searcher.EndSearch($job)
+        if ([int]$result.ResultCode -ne 2) { throw ('Recherche Windows Update non reussie : code ' + $result.ResultCode) }
+        return [pscustomobject]@{
+            RebootRequired=[bool]$systemInfo.RebootRequired
+            Busy=([bool]$session.CreateUpdateInstaller().IsBusy)
+            Remaining=[int]$result.Updates.Count
+        }
+    } finally {
+        if ($job) { if (-not $job.IsCompleted) { $job.RequestAbort() }; $job.CleanUp() }
+    }
+}
+
+function Wait-PreparationWindowsUpdateCompletion {
+    param([ValidateRange(1,7200)][int]$TimeoutSeconds=1800, [ValidateRange(1,30000)][int]$PollMilliseconds=10000)
+    # Observe the existing native update request. Never start a competing installer,
+    # kill Windows Update, reboot, or turn a mere command submission into success.
+    $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $confirmedEmpty=0
+    while ([datetime]::UtcNow -lt $deadline) {
+        Stop-IfRequested
+        $state=Get-PreparationWindowsUpdateSnapshot -Deadline $deadline
+        if ($state.RebootRequired -and -not $state.Busy) {
+            $script:PendingReboot=$true
+            Write-Warn 'Windows Update : redemarrage requis ; verification finale des mises a jour a reprendre apres redemarrage.'
+            return
+        }
+        if (-not $state.Busy -and $state.Remaining -eq 0) { $confirmedEmpty++ } else { $confirmedEmpty=0 }
+        if ($confirmedEmpty -ge 2) { Write-Info 'Windows Update : aucune mise a jour logicielle obligatoire restante, installation inactive.'; return }
+        Write-ProgressFile 98 ('Verification Windows Update : ' + $state.Remaining + ' mise(s) a jour restante(s), installation active=' + $state.Busy)
+        Start-Sleep -Milliseconds $PollMilliseconds
+    }
+    throw 'Windows Update non termine dans le delai de verification (30 minutes par defaut). Preparation non validee ; les services Windows continuent normalement.'
+}

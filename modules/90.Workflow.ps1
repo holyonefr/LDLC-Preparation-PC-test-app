@@ -351,6 +351,7 @@ function Invoke-LDLCSecurityCleanupIsolated {
 }
 
 function Invoke-LDLCPreparation {
+    Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
     $wuLaunch = $null
@@ -536,12 +537,15 @@ function Invoke-LDLCPreparation {
             Write-Warn "Preparation terminee. Un redemarrage est requis."
         }
         else {
-            Write-Ok "Preparation terminee."
+            Write-Info "Operations executees ; verification finale en cours."
         }
-        # Windows gere desormais la suite des mises a jour. Seul le declenchement
-        # est notre responsabilite ; les autres erreurs restent traitees par le suivi.
+        # La demande native reste asynchrone pendant les installations ; la fin
+        # est controlee via WUA avant toute validation finale.
         $script:LDLCWorkflowStatus = if ($wuLaunch -and $wuLaunch.Started) { 'success' } else { 'failed' }
-        $script:LDLCWorkflowCompleted = $true
+        if ($script:LDLCWorkflowStatus -ne 'failed') { Wait-PreparationWindowsUpdateCompletion }
+        $checkedStatus = Complete-PreparationChecks
+        if ($script:LDLCWorkflowStatus -ne 'failed') { $script:LDLCWorkflowStatus = $checkedStatus }
+        $script:LDLCWorkflowCompleted = ($script:LDLCWorkflowStatus -in @('success','warning'))
     }
     catch {
         if (Test-LDLCStopRequestError $_) {
@@ -563,6 +567,10 @@ function Invoke-LDLCPreparation {
         }
         catch {
             Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
+        }
+        if ($script:LDLCWorkflowStatus -in @('success','warning')) {
+            if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
+            elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
         }
         if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
             Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted

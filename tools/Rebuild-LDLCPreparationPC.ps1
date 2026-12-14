@@ -37,6 +37,9 @@ $parts = foreach ($entry in (Get-Content -LiteralPath $orderPath)) {
 
 $content = ($parts -join '')
 
+. (Join-Path $PSScriptRoot 'PreparationUpdate.Build.ps1')
+$content = Add-PreparationUpdateIdentity -Content $content -Root $root
+
 # Vendor payloads travel inside both worker and main script, so the EXE remains
 # standalone. Only five audited PowerShell sources are packaged, no vendor EXE.
 $vendorMarker='$script:LDLCVendorUtilityPayloads = @()'

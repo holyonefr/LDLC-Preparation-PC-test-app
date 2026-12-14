@@ -1,0 +1,63 @@
+name: All in App candidate - updates and completion
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      LDLC_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Native Windows build with local edition identity
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if(Test-Path tools/Build-LDLCPreparationPCExe.ps1){
+            ./tools/Build-LDLCPreparationPCExe.ps1
+          } else {
+            [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+            Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+            Install-Module ps2exe -RequiredVersion 1.0.17 -Scope CurrentUser -Force -AllowClobber
+            Import-Module ps2exe
+            ./tools/Rebuild-LDLCPreparationPC.ps1 -Source worker
+            ./tools/Rebuild-LDLCPreparationPC.ps1 -Source main
+            ./tools/Build-LDLCPreparationPCAddonExe.ps1
+          }
+      - name: Cryptography rollback completion and dashboard contract fixtures on PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($test in @('Test-PreparationAutoUpdate','Test-PreparationCompletionDiagnostics','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+            & powershell -STA -NoProfile -File "tools/$test.ps1"
+            if($LASTEXITCODE -ne 0){throw "$test failed"}
+          }
+      - name: Full existing release suite
+        shell: powershell
+        run: |
+          if(Test-Path tools/Test-LDLCRelease.ps1){./tools/Test-LDLCRelease.ps1}
+      - name: Open and close the actual candidate in Preview
+        shell: powershell
+        run: ./tools/Test-PreparationUiLaunch.ps1 -Artifacts artifacts/candidate-preview
+      - name: Record actual native build provenance
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $files=@(Get-ChildItem dist/*.exe | ForEach-Object { @{Name=$_.Name;Version=$_.VersionInfo.FileVersion;Sha256=(Get-FileHash -LiteralPath $_.FullName).Hash} })
+          @{Commit=(git rev-parse HEAD);Repository=$env:GITHUB_REPOSITORY;Files=$files;Scope='Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation, no production dashboard writes, update trust remains unconfigured'} | ConvertTo-Json -Depth 6 | Set-Content artifacts/candidate-validation.json -Encoding UTF8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: all-in-app-candidate
+          path: |
+            artifacts/
+            dist/*.exe
+            dist/*.exe.config
+            dist/*.ps1
+            dist/SHA256SUMS.txt
+          retention-days: 7

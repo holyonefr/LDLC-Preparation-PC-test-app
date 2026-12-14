@@ -150,6 +150,12 @@ $mutexName = if ($Preview) { 'LDLC_PREPTOOL_PREVIEW_MUTEX_' + $PID } else { 'LDL
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$created)
 if (-not $created) { return }
+if (-not $Preview -and (Start-PreparationAutoUpdate)) {
+    $mutex.ReleaseMutex()
+    $mutex.Dispose()
+    return
+}
+
 
 $script:phases = @(
     @{

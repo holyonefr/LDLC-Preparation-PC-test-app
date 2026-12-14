@@ -1,0 +1,182 @@
+# Shared updater. Identity and trust are embedded at build time, never read from USB.
+$script:PreparationUpdateIdentity = $null
+
+function Read-PreparationSignedUpdate {
+    param([string]$Envelope, $Identity, [version]$CurrentVersion)
+    if (-not $Identity.PublicKeyXml) { throw 'Cle publique de mise a jour non configuree.' }
+    $signed = $Envelope | ConvertFrom-Json -ErrorAction Stop
+    $bytes = [Convert]::FromBase64String($signed.Payload)
+    if ($bytes.Length -gt 16384) { throw 'Manifeste trop volumineux.' }
+    $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+    try {
+        $rsa.FromXmlString($Identity.PublicKeyXml)
+        if ($rsa.KeySize -lt 3072 -or -not $rsa.VerifyData($bytes, 'SHA256', [Convert]::FromBase64String($signed.Signature))) { throw 'Signature de mise a jour invalide.' }
+    } finally { $rsa.Dispose() }
+    $m = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
+    if ($m.SchemaVersion -ne 1 -or $m.Edition -cne $Identity.Edition -or $m.Repository -cne $Identity.Repository) { throw 'Edition ou depot de mise a jour incorrect.' }
+    if ([version]$m.Version -le $CurrentVersion) { return $null }
+    if ([datetime]::Parse($m.ExpiresUtc).ToUniversalTime() -le [datetime]::UtcNow) { throw 'Manifeste expire.' }
+    if ($m.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [long]$m.Size -lt 1024 -or [long]$m.Size -gt 134217728) { throw 'Empreinte ou taille invalide.' }
+    $uri = [uri]$m.Url
+    $releaseRepository = if ($Identity.ReleaseRepository) { $Identity.ReleaseRepository } else { $Identity.Repository }
+    $prefix = '/' + $releaseRepository + '/releases/download/'
+    if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'github.com' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or -not $uri.AbsolutePath.StartsWith($prefix, [StringComparison]::Ordinal) -or -not $uri.AbsolutePath.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { throw 'Source de mise a jour non autorisee.' }
+    return $m
+}
+
+function Receive-PreparationUpdateFile {
+    param([string]$Url, [string]$Path, [long]$ExpectedSize, $ProgressBar)
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.UserAgent = 'All-in-App-Updater/1'
+    $request.Timeout = 5000
+    $request.ReadWriteTimeout = 10000
+    $response = $null; $inputStream = $null; $outputStream = $null
+    try {
+        $response = $request.GetResponse()
+        $inputStream = $response.GetResponseStream()
+        $outputStream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $buffer = New-Object byte[] 65536
+        $total = 0L
+        $deadline = [datetime]::UtcNow.AddMinutes(10)
+        while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $total += $read
+            if ($total -gt $ExpectedSize -or [datetime]::UtcNow -gt $deadline) { throw 'Taille ou duree du telechargement depassee.' }
+            $outputStream.Write($buffer, 0, $read)
+            if ($ProgressBar) { $ProgressBar.Value = [math]::Min(100, [int](100 * $total / $ExpectedSize)); [Windows.Forms.Application]::DoEvents() }
+        }
+        if ($total -ne $ExpectedSize) { throw 'Telechargement incomplet.' }
+        $outputStream.Flush($true)
+    } finally {
+        if ($outputStream) { $outputStream.Dispose() }; if ($inputStream) { $inputStream.Dispose() }; if ($response) { $response.Dispose() }
+    }
+}
+
+function Install-PreparationUpdateTransaction {
+    param([string]$Target, [string]$Downloaded, [string]$Hash, [string]$ExpectedOldHash)
+    # Stage on the destination volume first. FAT/exFAT does not support File.Replace.
+    $staged = $Target + '.update-' + [guid]::NewGuid().ToString('N')
+    $backup = $Target + '.backup-' + [guid]::NewGuid().ToString('N')
+    $moved = $false
+    try {
+        if ((Get-FileHash -LiteralPath $Downloaded -Algorithm SHA256).Hash -ine $Hash) { throw 'Empreinte du telechargement invalide.' }
+        if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $ExpectedOldHash) { throw 'Executable modifie depuis la verification.' }
+        Copy-Item -LiteralPath $Downloaded -Destination $staged -ErrorAction Stop
+        if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ine $Hash) { throw 'Copie USB corrompue.' }
+        Move-Item -LiteralPath $Target -Destination $backup -ErrorAction Stop
+        $moved = $true
+        Move-Item -LiteralPath $staged -Destination $Target -ErrorAction Stop
+        if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres remplacement en echec.' }
+        return $backup
+    } catch {
+        if ($moved) {
+            if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction Stop }
+            Move-Item -LiteralPath $backup -Destination $Target -ErrorAction Stop
+        }
+        throw
+    } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force } }
+}
+
+function Start-PreparationAutoUpdate {
+    # Called only by the interactive main UI after obtaining the preparation mutex,
+    # before its worker exists. Workers/tests/preview never reach this hook.
+    $identity = $script:PreparationUpdateIdentity
+    if (-not $identity -or -not $identity.PublicKeyXml -or -not (Test-LDLCRunningAsExecutable)) { return $false }
+    $stage = $null; $form = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $target = Get-LDLCEntryPointPath
+        $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
+        # Querying GitHub itself is the Internet check: ICMP/captive portal probes
+        # would give misleading results. Offline/timeout never blocks preparation.
+        $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
+        $api = 'https://api.github.com/repos/' + $releaseRepository + '/releases/latest'
+        $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent'='All-in-App-Updater/1' } -TimeoutSec 5 -ErrorAction Stop
+        if ($release.draft -or $release.prerelease) { return $false }
+        $name = 'update-' + $identity.Edition + '.json'
+        $assets = @($release.assets | Where-Object name -CEQ $name)
+        if ($assets.Count -ne 1 -or $assets[0].size -gt 32768) { return $false }
+        $manifestUrl = [uri]$assets[0].browser_download_url
+        if ($manifestUrl.Scheme -ne 'https' -or $manifestUrl.Host -ne 'github.com' -or -not $manifestUrl.AbsolutePath.StartsWith('/' + $releaseRepository + '/releases/download/')) { throw 'Source du manifeste incorrecte.' }
+        $envelope = (Invoke-WebRequest -UseBasicParsing -Uri $manifestUrl -TimeoutSec 5 -ErrorAction Stop).Content
+        $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current
+        if (-not $manifest) { return $false }
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.Form
+        $dialog.Text = 'Mise a jour All in App'; $dialog.Width=440; $dialog.Height=170; $dialog.StartPosition='CenterScreen'
+        $label = New-Object Windows.Forms.Label
+        $label.Text = $identity.Edition + ' : version ' + $manifest.Version + ' disponible.'; $label.SetBounds(20,20,390,30)
+        $now = New-Object Windows.Forms.Button; $now.Text='Mettre a jour maintenant'; $now.SetBounds(20,70,200,30); $now.DialogResult='OK'
+        $later = New-Object Windows.Forms.Button; $later.Text='Plus tard'; $later.SetBounds(240,70,150,30); $later.DialogResult='Cancel'
+        $dialog.Controls.AddRange(@($label,$now,$later)); $dialog.CancelButton=$later
+        try { $accepted = $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
+        if (-not $accepted) { return $false }
+        # Private staging under ProgramData. Never execute a helper from a shared
+        # writable TEMP directory in an elevated process.
+        $stage = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('AllInAppUpdate-' + [guid]::NewGuid().ToString('N'))
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        foreach ($sid in @('S-1-5-18','S-1-5-32-544')) {
+            $rule = New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+            $acl.AddAccessRule($rule)
+        }
+        [void][IO.Directory]::CreateDirectory($stage,$acl)
+        $downloaded = Join-Path $stage 'candidate.exe'
+        $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
+        $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
+        Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
+        if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
+        $job = @{ Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
+        $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+        $helper = '${ErrorActionPreference} = "Stop"' + "`n" + 'function Install-PreparationUpdateTransaction {' + ${function:Install-PreparationUpdateTransaction}.ToString() + "`n}`n" + @'
+$root = $PSScriptRoot
+$job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
+$lock = $null; $held = $false; $backup = $null
+try {
+    $parent = Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
+    if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart) {
+        if (-not $parent.WaitForExit(60000)) { throw 'Application encore active ; mise a jour annulee.' }
+    }
+    $lock = New-Object Threading.Mutex($false, 'LDLC_PREPTOOL_MUTEX')
+    try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+    if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
+    # Every supported edition has a side-effect-free SelfTest startup contract.
+    $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
+    if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }
+    if ($probe.ExitCode -ne 0) { throw ('Autotest du nouveau binaire en echec : ' + $probe.ExitCode) }
+    $backup = Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash
+    $lock.ReleaseMutex(); $held=$false
+    try {
+        $launched = Start-Process -FilePath $job.Target -WorkingDirectory (Split-Path -Parent $job.Target) -PassThru -ErrorAction Stop
+        if ($launched.WaitForExit(3000) -and $launched.ExitCode -ne 0) { throw ('Demarrage en echec : ' + $launched.ExitCode) }
+    }
+    catch {
+        try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+        if (-not $held) { throw 'Nouvelle instance active ; restauration differee. Sauvegarde conservee.' }
+        Remove-Item -LiteralPath $job.Target -Force
+        Move-Item -LiteralPath $backup -Destination $job.Target
+        $lock.ReleaseMutex(); $held=$false
+        Start-Process -FilePath $job.Target
+        throw
+    }
+} catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][Windows.Forms.MessageBox]::Show(('Mise a jour interrompue : ' + $_.Exception.Message + '. Sauvegarde : ' + $backup), 'All in App')
+} finally {
+    if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+'@
+        $helperPath = Join-Path $stage 'updater.ps1'
+        [IO.File]::WriteAllText($helperPath,$helper,(New-Object Text.UTF8Encoding($true)))
+        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        [void](Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -ErrorAction Stop)
+        $stage = $null # helper now owns cleanup
+        return $true
+    } catch {
+        Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
+        return $false
+    } finally {
+        if ($form) { $form.Dispose() }
+        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
