@@ -1,7 +1,6 @@
 param([string]$RepositoryRoot=(Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT'){throw 'Windows required for updater startup integration.'}
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=Join-Path ([IO.Path]::GetTempPath()) ("AllInApp-Startup-'"+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $root)
 $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider(3072);$rsa.PersistKeyInCsp=$false
@@ -45,8 +44,23 @@ function Receive-PreparationUpdateFile {
     if($c.Case -eq 'tamper'){[IO.File]::AppendAllText($Path,'corrupt')}
     if($ProgressBar){$ProgressBar.Value=100;[Windows.Forms.Application]::DoEvents()}
 }
-$accepted=Start-PreparationAutoUpdate
-@{Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$script:clickedName='';$script:driverError=''
+$script:timer=New-Object Windows.Forms.Timer
+$script:timer.Interval=100
+$script:timer.Add_Tick({
+    foreach($form in @([Windows.Forms.Application]::OpenForms)){
+        if($form.Text -ne 'Mise a jour All in App'){continue}
+        try{
+            $choice=if($c.Case -eq 'later'){'Plus tard'}else{'Mettre a jour maintenant'}
+            $button=@($form.Controls|Where-Object {$_ -is [Windows.Forms.Button] -and $_.Text -eq $choice})|Select-Object -First 1
+            if($button){$script:clickedName=$choice;$script:timer.Stop();$button.PerformClick()}
+        }catch{$script:driverError=$_.Exception.Message;$script:timer.Stop();$form.Close()}
+    }
+})
+if($c.Case -in @('later','tamper','now')){$script:timer.Start()}
+try{$accepted=Start-PreparationAutoUpdate}finally{$script:timer.Stop();$script:timer.Dispose()}
+@{Clicked=$script:clickedName;DriverError=$script:driverError;Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
 '@,(New-Object Text.UTF8Encoding($true)))
     foreach($case in @('later','offline','bad-signature','wrong-edition','tamper','now')){
         $directory=Join-Path $root $case;[void](New-Item -ItemType Directory -Path $directory)
@@ -59,25 +73,14 @@ $accepted=Start-PreparationAutoUpdate
         $resultPath=Join-Path $directory 'result.json';$config=Join-Path $directory 'config.json'
         @{Case=$case;Module=(Join-Path $RepositoryRoot 'modules/89.AutoUpdate.ps1');Target=$target;NewExe=$new;Envelope=$envelope;Result=$resultPath;Identity=@{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';ReleaseRepository='holyonefr/All-in-App-Releases';PublicKeyXml=$rsa.ToXmlString($false)}}|ConvertTo-Json -Depth 6|Set-Content -LiteralPath $config -Encoding UTF8
         $child=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-STA','-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$childScript+'"'),('"'+$config+'"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $directory stdout.txt) -RedirectStandardError (Join-Path $directory stderr.txt)
-        $clicked=$false;$deadline=[datetime]::UtcNow.AddSeconds(25)
-        while(-not $child.HasExited -and [datetime]::UtcNow -lt $deadline){
-            if($case -in @('later','tamper','now') -and -not $clicked){
-                $conditions=[Windows.Automation.Condition[]]@((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,$child.Id)),(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'Mise a jour All in App')))
-                $condition=New-Object Windows.Automation.AndCondition(,$conditions)
-                $window=[Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,$condition)
-                if($window){
-                    $name=if($case -eq 'later'){'Plus tard'}else{'Mettre a jour maintenant'}
-                    $button=$window.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$name)))
-                    if($button -and $button.Current.ProcessId -eq $child.Id){$invoke=$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern);$invoke.Invoke();$clicked=$true}
-                }
-            }
-            Start-Sleep -Milliseconds 100
-        }
-        if(-not $child.HasExited){throw "$case : startup child did not exit"}
+        $deadline=[datetime]::UtcNow.AddSeconds(25)
+        while(-not $child.HasExited -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+        if(-not $child.HasExited){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : startup child did not exit. $detail"}
         if($child.ExitCode -ne 0 -or -not(Test-Path -LiteralPath $resultPath)){throw "$case : startup child failed"}
         $result=Get-Content -LiteralPath $resultPath -Raw|ConvertFrom-Json
         if([bool]$result.Accepted -ne ($case -eq 'now')){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : unexpected update decision. $detail"}
-        if($case -in @('later','tamper','now') -and -not $clicked){throw "$case : real dialog button not exercised"}
+        $expectedClick=if($case -eq 'later'){'Plus tard'}elseif($case -in @('tamper','now')){'Mettre a jour maintenant'}else{''}
+        if($result.DriverError -or $result.Clicked -ne $expectedClick){throw "$case : actual dialog button not exercised. $($result.DriverError)"}
         if([int]$result.Downloads -ne [int]($case -in @('tamper','now'))){throw "$case : untrusted or deferred download was performed"}
         if($case -ne 'now' -and $result.Stage -and (Test-Path -LiteralPath $result.Stage)){throw "$case : stage not cleaned"}
         if($result.Downloads -gt 0){
