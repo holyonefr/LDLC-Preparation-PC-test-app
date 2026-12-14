@@ -1,4 +1,4 @@
-﻿# Candidat transversal du 14 décembre 2026
+# Candidat transversal du 14 décembre 2026
 
 Voir [ALL_IN_APP_2026-12-14.md](ALL_IN_APP_2026-12-14.md). Sources en cours de validation ; aucune livraison stable déclarée.
 
@@ -1066,3 +1066,8 @@ et quatre vrais Preview/fermetures réussis. Productions également livrées : L
 regroupements d'erreurs AV et les sorties anticipées restent bloquants. Résultats
 communs fusionnés ici sans supprimer les overlays bêta ni publier les UI locales
 précédentes. Dernière synchronisation : docs/preuves/métadonnées seulement.
+
+
+## All in App — candidat du 14 décembre 2026
+
+Les quatre éditions partagent les modules 88/89. Clé publique officielle intégrée ; clé privée hors Git. Distribution publique séparée All-in-App-Releases. Compilation et tests natifs réussis, qualification Windows 11 finale en cours (VM run 49310094673). Les sources restent candidates ; aucune publication stable ne doit être déduite des jobs de diagnostic verts. Lire ALL_IN_APP_2026-12-14.md et MISES_A_JOUR_SIGNATURE.md pour preuves, corrections WUA/ADDON et limites du diagnostic SystemSettings initial.
