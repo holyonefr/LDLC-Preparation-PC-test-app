@@ -54,3 +54,15 @@ reviewed LDLC candidate changes (informational Chrome diagnostics and Office
 preservation); preserve unpublished UI, branding, Google URLs and existing GPU
 behavior. This authorizes LDLC only, not Numeriks or ADDON. Keep beta synchronized
 without overwriting its additional fixes. No Apps Script deployment.
+
+## Current All in App scope — 2026-12-14
+
+The user requires every All in App technical request to be assessed across LDLC,
+Numerik's, ADDON and beta. Adapt shared fixes across all relevant editions, preserve
+their branding, store welcome, protected assets and edition-specific catalogs.
+Shared update and completion components are modules/88.CompletionDiagnostics.ps1
+and modules/89.AutoUpdate.ps1; ADDON has both main and worker trees.
+Public distribution is holyonefr/All-in-App-Releases: publish only validated EXEs
+and signed per-edition manifests there, never source files or private signing keys.
+Do not claim a crash cause from a memory address or a clean test alone. Preserve
+original incidents, exact binary hashes, native/VM evidence and unvalidated limits.

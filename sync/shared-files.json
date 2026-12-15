@@ -132,7 +132,23 @@
     "tools/Test-LDLCVendorUtilityPlacement.ps1",
     "tools/PreparationDashboardControl.Common.ps1",
     "tools/Test-PreparationDashboardControl.ps1",
-    "tools/Test-CompletionDisplay.ps1"
+    "tools/Test-CompletionDisplay.ps1",
+    "modules/88.CompletionDiagnostics.ps1",
+    "modules/89.AutoUpdate.ps1",
+    "tools/PreparationUpdate.Build.ps1",
+    "tools/New-PreparationUpdateManifest.ps1",
+    "tools/Test-PreparationAutoUpdate.ps1",
+    "tools/Test-PreparationCompletionDiagnostics.ps1",
+    "tools/Test-PreparationWindowsUpdateCompletion.ps1",
+    "tools/Test-PreparationUpdateHelperNative.ps1",
+    "tools/Collect-PreparationWindowsEvidence.ps1",
+    "MISES_A_JOUR_SIGNATURE.md",
+    "tools/Test-PreparationFinalSettings.ps1",
+    "tools/Test-PreparationUpdateBuild.ps1",
+    "tools/Test-PreparationUpdateStartupNative.ps1",
+    "tools/Test-PreparationWuaApiNative.ps1",
+    "tools/Test-PreparationUsbFilesystemsNative.ps1",
+    "tools/Test-PreparationPublicExecutableNative.ps1"
   ],
   "ProtectedPaths": [
     "assets/**",
@@ -153,6 +169,7 @@
     "tools/Deploy-LDLCDashboard.ps1",
     "tools/Reset-LDLCTelemetrySheet.ps1",
     "tools/update-google-dashboard.cjs",
-    "dist/**"
+    "dist/**",
+    "sync/update-trust.json"
   ]
 }

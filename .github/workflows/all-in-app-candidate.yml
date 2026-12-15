@@ -1,0 +1,118 @@
+name: All in App candidate - updates and completion
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/all-in-app-update-20261214]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      LDLC_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          lfs: true
+          persist-credentials: true
+      - name: Native Windows build with local edition identity
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if(Test-Path tools/Build-LDLCPreparationPCExe.ps1){
+            ./tools/Build-LDLCPreparationPCExe.ps1
+          } else {
+            [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+            Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+            Install-Module ps2exe -RequiredVersion 1.0.17 -Scope CurrentUser -Force -AllowClobber
+            Import-Module ps2exe
+            ./tools/Rebuild-LDLCPreparationPC.ps1 -Source worker
+            ./tools/Rebuild-LDLCPreparationPC.ps1 -Source main
+            ./tools/Build-LDLCPreparationPCAddonExe.ps1
+          }
+      - name: Cryptography rollback completion and dashboard contract fixtures on PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force artifacts/candidate-tests | Out-Null
+          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationWuaInstall','Test-PreparationWuaCancellationNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+            $env:LDLC_TELEMETRY_DISABLED=if($test -eq 'Test-LDLCTelemetryStatus'){'0'}else{'1'}
+            $ErrorActionPreference='Continue'
+            & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput
+            $code=$LASTEXITCODE
+            $testOutput | Out-String | Set-Content "artifacts/candidate-tests/$test.log" -Encoding UTF8
+            $ErrorActionPreference='Stop'
+            if($code -ne 0){
+              $details=($testOutput | Select-Object -Last 12 | Out-String).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              Write-Host "::error title=${test}::$details"
+              throw "$test failed ($code)"
+            }
+          }
+      - name: Edition-specific completion regressions
+        shell: powershell
+        run: |
+          if(Test-Path tools/Test-AddonChocolateyBootstrap.ps1){
+            & powershell -NoProfile -File tools/Test-AddonChocolateyBootstrap.ps1
+            if($LASTEXITCODE -ne 0){throw 'ADDON Chocolatey bootstrap regression'}
+            & powershell -NoProfile -File tools/Test-DefaultAppsVmRegression.ps1
+            if($LASTEXITCODE -ne 0){throw 'ADDON Chrome HTML regression'}
+          }
+      - name: Full existing release suite
+        shell: powershell
+        run: |
+          if(Test-Path tools/Test-LDLCRelease.ps1){
+            $ErrorActionPreference='Continue'
+            & powershell -STA -NoProfile -File tools/Test-LDLCRelease.ps1 2>&1 | Tee-Object -Variable suiteOutput
+            $code=$LASTEXITCODE
+            if($code -ne 0){
+              $details=($suiteOutput | Select-Object -Last 15 | Out-String).Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              Write-Host "::error title=Release suite::$details"
+              throw "Release suite failed ($code)"
+            }
+          }
+      - name: Open and close the actual candidate in Preview
+        shell: powershell
+        run: ./tools/Test-PreparationUiLaunch.ps1 -Artifacts artifacts/candidate-preview
+      - name: Record actual native build provenance
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          . ./tools/PreparationUpdate.Build.ps1
+          . ./modules/89.AutoUpdate.ps1
+          $identity=Get-PreparationUpdateBuildIdentity -Root (Get-Location).Path
+          foreach($exe in @(Get-ChildItem dist/*.exe)){Assert-PreparationUpdateExecutable -Path $exe.FullName -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$exe.VersionInfo.FileVersion)}
+          $files=@(Get-ChildItem dist/*.exe | ForEach-Object { @{Name=$_.Name;Version=$_.VersionInfo.FileVersion;Sha256=(Get-FileHash -LiteralPath $_.FullName).Hash} })
+          @{Commit=(git rev-parse HEAD);NativeBuildRunId=$env:GITHUB_RUN_ID;Repository=$env:GITHUB_REPOSITORY;Files=$files;CandidateTests=@(Get-ChildItem artifacts/candidate-tests/*.log | ForEach-Object BaseName);BinaryIdentityVerified=$true;UpdateTrustConfigured=[bool]$identity.PublicKeyXml;ReleaseRepository=$identity.ReleaseRepository;Scope='Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation or production dashboard writes'} | ConvertTo-Json -Depth 6 | Set-Content artifacts/candidate-validation.json -Encoding UTF8
+      - name: Preserve validated EXEs on the candidate branch only
+        if: github.ref_name == 'codex/all-in-app-update-20261214'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REF_NAME -cne 'codex/all-in-app-update-20261214'){throw 'Only the isolated candidate branch can receive build artifacts.'}
+          $remote=(git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME") -split '\s+'
+          if($remote[0] -ne $env:GITHUB_SHA){Write-Host 'Superseded candidate: artifacts retained in this run, no branch write.'; exit 0}
+          New-Item -ItemType Directory -Force evidence/all-in-app-2026-12-14 | Out-Null
+          Copy-Item artifacts/candidate-validation.json evidence/all-in-app-2026-12-14/windows-validation.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          foreach($file in @(Get-ChildItem dist -File | Where-Object {$_.Extension -in @('.exe','.config','.ps1') -or $_.Name -eq 'SHA256SUMS.txt'})){git add -- $file.FullName}
+          git add -- evidence/all-in-app-2026-12-14/windows-validation.json
+          git diff --cached --quiet
+          if($LASTEXITCODE -eq 1){
+            git commit -m 'Build Windows-validated candidate [skip ci]'
+            if($LASTEXITCODE -ne 0){throw 'Candidate artifact commit failed'}
+            git push origin "HEAD:refs/heads/$env:GITHUB_REF_NAME"
+            if($LASTEXITCODE -ne 0){throw 'Candidate artifact push failed'}
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: all-in-app-candidate
+          path: |
+            artifacts/
+            dist/*.exe
+            dist/*.exe.config
+            dist/*.ps1
+            dist/SHA256SUMS.txt
+          retention-days: 7

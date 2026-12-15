@@ -351,11 +351,14 @@ function Invoke-LDLCSecurityCleanupIsolated {
 }
 
 function Invoke-LDLCPreparation {
+    Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
+    $executionLock = $null
     $wuLaunch = $null
 
     try {
+        $executionLock = Enter-PreparationExecutionLock
         Clear-Host
         Write-Section "PREPARATION DU POSTE"
 
@@ -536,12 +539,16 @@ function Invoke-LDLCPreparation {
             Write-Warn "Preparation terminee. Un redemarrage est requis."
         }
         else {
-            Write-Ok "Preparation terminee."
+            Write-Info "Operations executees ; verification finale en cours."
         }
-        # Windows gere desormais la suite des mises a jour. Seul le declenchement
-        # est notre responsabilite ; les autres erreurs restent traitees par le suivi.
+        # La demande native reste asynchrone pendant les installations ; la fin
+        # est controlee via WUA avant toute validation finale.
         $script:LDLCWorkflowStatus = if ($wuLaunch -and $wuLaunch.Started) { 'success' } else { 'failed' }
-        $script:LDLCWorkflowCompleted = $true
+        if ($script:LDLCWorkflowStatus -ne 'failed') { Wait-PreparationWindowsUpdateCompletion }
+        Confirm-PreparationDefaultApplications -Applications @('Chrome','Adobe')
+        $checkedStatus = Complete-PreparationChecks
+        if ($script:LDLCWorkflowStatus -ne 'failed') { $script:LDLCWorkflowStatus = $checkedStatus }
+        $script:LDLCWorkflowCompleted = ($script:LDLCWorkflowStatus -in @('success','warning'))
     }
     catch {
         if (Test-LDLCStopRequestError $_) {
@@ -557,20 +564,29 @@ function Invoke-LDLCPreparation {
     }
     finally {
         try {
-            if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
-                Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+            try {
+                if ($script:PowerSettingsCaptured -and -not $script:PowerSettingsRestored) {
+                    Restore-PowerSettings -ProgressPercent 97 -IgnoreStopRequest | Out-Null
+                }
             }
-        }
-        catch {
-            Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
-        }
-        if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
-            Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
-            if (Test-LDLCTelemetryDisabled) {
-                $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
-                Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+            catch {
+                Write-Warn "Impossible de restaurer les parametres d'alimentation en sortie : $($_.Exception.Message)"
             }
-        }
+            if (-not $script:PreparationChecksPerformed) {
+                try { [void](Complete-PreparationChecks) } catch { Write-Warn ('Diagnostic final indisponible : ' + $_.Exception.Message) }
+            }
+            if ($script:LDLCWorkflowStatus -in @('success','warning')) {
+                if ($script:PreparationErrors -gt 0) { $script:LDLCWorkflowStatus = 'failed'; $script:LDLCWorkflowCompleted = $false }
+                elseif ($script:PreparationWarnings -gt 0) { $script:LDLCWorkflowStatus = 'warning' }
+            }
+            if (Get-Command Complete-LDLCTelemetryRun -ErrorAction SilentlyContinue) {
+                Complete-LDLCTelemetryRun -ResultStatus $script:LDLCWorkflowStatus -WorkflowCompleted $script:LDLCWorkflowCompleted
+                if (Test-LDLCTelemetryDisabled) {
+                    $percent = if ($script:LDLCWorkflowCompleted) { 100 } else { 0 }
+                    Write-ProgressFile $percent "Suivi desactive : $($script:LDLCWorkflowStatus)." -IgnoreStopRequest
+                }
+            }
+        } finally { Exit-PreparationExecutionLock -Lock $executionLock }
     }
 }
 

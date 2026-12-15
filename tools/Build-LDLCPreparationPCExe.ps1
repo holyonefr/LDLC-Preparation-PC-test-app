@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$OutputPath,
     [string]$Version = '2.6.0.0',
     [string]$ReleaseBundlePath,
@@ -73,10 +73,14 @@ New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
 $versionSource = Join-Path $outputDirectory '.LDLCPreparationPC.Version.cs'
 $stagedOutput = Join-Path $outputDirectory '.LDLCPreparationPC.new.exe'
+. (Join-Path $PSScriptRoot 'PreparationUpdate.Build.ps1')
+$updateIdentity = Get-PreparationUpdateBuildIdentity -Root $root
 $versionCode = @"
 using System.Reflection;
 [assembly: AssemblyVersion("$Version")]
 [assembly: AssemblyFileVersion("$Version")]
+[assembly: AssemblyMetadata("AllInAppEdition", "$($updateIdentity.Edition)")]
+[assembly: AssemblyMetadata("AllInAppRepository", "$($updateIdentity.Repository)")]
 "@
 [System.IO.File]::WriteAllText($versionSource, $versionCode, (New-Object System.Text.UTF8Encoding($false)))
 

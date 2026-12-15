@@ -477,6 +477,8 @@ function Test-LDLCTelemetryReportableMessage {
         return $false
     }
 
+    if ($Severity -eq 'warning' -and $Message -match '^(SystemSettings\.exe a plante|Diagnostic des evenements Windows indisponible)') { return $true }
+
     if ($Severity -in @('error', 'critical')) {
         return $true
     }

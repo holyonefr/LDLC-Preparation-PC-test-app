@@ -150,6 +150,12 @@ $mutexName = if ($Preview) { 'LDLC_PREPTOOL_PREVIEW_MUTEX_' + $PID } else { 'LDL
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, $mutexName, [ref]$created)
 if (-not $created) { return }
+if (-not $Preview -and (Start-PreparationAutoUpdate)) {
+    $mutex.ReleaseMutex()
+    $mutex.Dispose()
+    return
+}
+
 
 $script:phases = @(
     @{
@@ -1412,6 +1418,12 @@ try {
             }
 
             if ($elapsedSeconds -ge $script:gracefulStopTimeoutSeconds -and -not $script:forceStopDone) {
+                if(Test-PreparationWindowsUpdateCommitActive){
+                    $script:message='Arret demande : attente securisee de la transaction Windows Update...'
+                    if($script:LDLCCompactForm){$script:LDLCCompactForm.SetStatus([int]$script:percent,[string]$script:message,$true,$false,'')}
+                    $overlay.Invalidate()
+                    return
+                }
                 $script:message = 'Arret force du processus bloque...'
                 Stop-LDLCProcessTree -ProcessId $script:proc.Id
                 $script:forceStopDone = $true

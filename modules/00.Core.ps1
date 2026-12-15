@@ -114,6 +114,9 @@ function Write-Ok {
 
 function Write-Warn {
     param([string]$Text)
+    if ($script:PreparationStartedAt) {
+        if (-not (Get-Command Test-LDLCTelemetryInformationalWarningMessage -ErrorAction SilentlyContinue) -or -not (Test-LDLCTelemetryInformationalWarningMessage -Message $Text)) { $script:PreparationWarnings++ }
+    }
     Write-Host "[ATTENTION] $Text" -ForegroundColor Yellow
     Write-LDLCLocalLog -Level 'WARN' -Text $Text
     if (Get-Command Add-LDLCTelemetryEvent -ErrorAction SilentlyContinue) {
@@ -129,6 +132,7 @@ function Write-Info {
 
 function Write-Err {
     param([string]$Text)
+    if ($script:PreparationStartedAt) { $script:PreparationErrors++ }
     Write-Host "[ERREUR] $Text" -ForegroundColor Red
     Write-LDLCLocalLog -Level 'ERROR' -Text $Text
     if (Get-Command Add-LDLCTelemetryEvent -ErrorAction SilentlyContinue) {
