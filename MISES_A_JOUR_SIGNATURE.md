@@ -48,7 +48,7 @@ Le manifeste contient le dépôt source, l’édition, la version réelle de l�
 
 Le client utilise la route GitHub `releases/latest/download/update-EDITION.json`, qui sélectionne la dernière release officielle. Aucun jeton ni appel à l’API GitHub limitée à 60 requêtes anonymes par heure n’est nécessaire. La lecture du manifeste est bornée en taille et en durée. Une erreur réseau permet de continuer normalement sans mise à jour.
 
-Après accord, le téléchargement affiche sa progression. Le helper PowerShell indépendant attend la fin du parent et reprend les verrous d’interface et de préparation. Le worker conserve un verrou machine pendant son travail, même si l’interface se ferme anormalement. Le helper vérifie l’empreinte et l’identité interne, exécute le `-SelfTest` contractuel, copie sur le volume cible, force l’écriture du fichier, vérifie, sauvegarde puis remplace l’EXE et relance. Les échecs de remplacement restaurent la sauvegarde. Un échec de démarrage détecté immédiatement permet aussi la restauration si aucune autre instance n’a démarré. Une panne plus tardive reste à diagnostiquer ; la sauvegarde unique `.backup-*` est conservée.
+Après accord, le téléchargement affiche sa progression. Le helper PowerShell indépendant attend la fin du parent et reprend les verrous d’interface et de préparation. Le worker conserve un verrou machine pendant son travail, même si l’interface se ferme anormalement. Le helper vérifie l’empreinte et l’identité interne, exécute le `-SelfTest` contractuel, copie sur le volume cible, force l’écriture du fichier, vérifie, sauvegarde puis remplace l’EXE et relance. Les échecs de remplacement restaurent la sauvegarde. Un échec de démarrage détecté immédiatement permet aussi la restauration si aucune autre instance n’a démarré. La copie de secours temporaire est supprimée après le démarrage. Elle est conservée dans le dossier privé si la restauration échoue.
 
 Les tests natifs couvrent les vrais boutons et processus avec des réponses GitHub simulées, la signature, la mauvaise édition, les paramètres, les verrous et les échecs d’écriture. Les supports FAT32/exFAT/NTFS sont testés sur des volumes VHDX dédiés ; ils ne sont pas des clés physiques.
 
@@ -56,4 +56,6 @@ Sur FAT/exFAT, les renommages ne forment pas une transaction résistante à une 
 
 Une rotation de clé exige une migration de confiance validée ; ne pas créer une nouvelle autorité à chaque release.
 
-À partir de 2.7.3, la fenêtre **Mise à jour terminée.** propose le bouton **Lancer All in App**. La copie de secours temporaire est conservée dans le dossier privé de remplacement et supprimée après une mise à jour réussie. Les clients 2.7.1 et 2.7.2 exécutent encore leur ancien mécanisme pendant leur passage à 2.7.3.
+À partir de 2.7.4, le clic sur **Mettre à jour maintenant** suffit pour remplacer l’EXE et ouvrir la nouvelle version. La version installée déclenche sa propre mise à jour. La 2.7.3 affiche donc encore son bouton **Lancer All in App** pendant le passage automatique à la 2.7.4.
+
+Si le contrôle d’application de Windows bloque l’autotest du fichier téléchargé, le remplacement s’arrête avant de modifier l’EXE. Le journal CodeIntegrity du poste permet d’identifier la règle en cause. La signature du manifeste et la signature Authenticode du fichier EXE répondent à deux contrôles différents.

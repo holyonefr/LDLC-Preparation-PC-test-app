@@ -123,30 +123,6 @@ function Install-PreparationUpdateTransaction {
     }
 }
 
-function Show-PreparationUpdateCompleted {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $dialog = New-Object Windows.Forms.Form
-    try {
-        $dialog.Text = 'Mise à jour terminée.'
-        $dialog.ClientSize = New-Object Drawing.Size(360, 116)
-        $dialog.StartPosition = 'CenterScreen'
-        $dialog.FormBorderStyle = 'FixedDialog'
-        $dialog.MaximizeBox = $false
-        $dialog.MinimizeBox = $false
-        $dialog.TopMost = $true
-        $label = New-Object Windows.Forms.Label
-        $label.Text = 'Mise à jour terminée.'
-        $label.SetBounds(18, 19, 320, 27)
-        $launch = New-Object Windows.Forms.Button
-        $launch.Text = 'Lancer All in App'
-        $launch.SetBounds(18, 62, 324, 35)
-        $launch.DialogResult = 'OK'
-        $dialog.Controls.AddRange(@($label, $launch))
-        $dialog.AcceptButton = $launch
-        return ($dialog.ShowDialog() -eq 'OK')
-    } finally { $dialog.Dispose() }
-}
-
 function Get-PreparationUpdateEnvelope {
     param([string]$Url)
     $request=[Net.HttpWebRequest]::Create($Url)
@@ -234,7 +210,7 @@ function Start-PreparationAutoUpdate {
 }
 
 function Get-PreparationUpdateHelper {
-    $definitions = foreach ($name in @('Assert-PreparationUpdateExecutable', 'Move-PreparationUpdateFile', 'Set-PreparationUpdateFile', 'Install-PreparationUpdateTransaction', 'Show-PreparationUpdateCompleted')) {
+    $definitions = foreach ($name in @('Assert-PreparationUpdateExecutable', 'Move-PreparationUpdateFile', 'Set-PreparationUpdateFile', 'Install-PreparationUpdateTransaction')) {
         'function ' + $name + ' {' + (Get-Item -LiteralPath ('Function:' + $name)).ScriptBlock.ToString() + "`n}"
     }
     return '$ErrorActionPreference = "Stop"' + "`n" + ($definitions -join "`n") + "`n" + @'
@@ -270,7 +246,6 @@ try {
         }
         throw
     }
-    if (-not (Show-PreparationUpdateCompleted)) { return }
     $lock.ReleaseMutex(); $held=$false
     $busyLock.ReleaseMutex(); $busyHeld=$false
     try {

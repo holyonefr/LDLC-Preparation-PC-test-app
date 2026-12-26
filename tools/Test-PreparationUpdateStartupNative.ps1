@@ -23,11 +23,6 @@ $ErrorActionPreference='Stop'
 $c=Get-Content -LiteralPath $ConfigPath -Raw|ConvertFrom-Json
 . $c.Helpers
 . $c.Module
-$originalHelper = ${function:Get-PreparationUpdateHelper}
-function Get-PreparationUpdateHelper {
-    # This fixture selects the close path. The native helper test drives the real completion button.
-    return (& $originalHelper).Replace('$root = $PSScriptRoot', ('function Show-PreparationUpdateCompleted { return $false }' + "`n" + '$root = $PSScriptRoot'))
-}
 $script:PreparationUpdateIdentity=$c.Identity
 $script:stagePath='';$script:protected=$false;$script:rules=@();$script:downloads=0
 function Test-LDLCRunningAsExecutable {return $true}
@@ -118,7 +113,10 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
         if($case -eq 'now'){
             $deadline=[datetime]::UtcNow.AddSeconds(45)
             while((Test-Path -LiteralPath $result.Stage) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
-            if((Get-FileHash -LiteralPath $target).Hash -ne $newHash -or (Test-Path -LiteralPath (Join-Path $directory 'started.txt')) -or (Test-Path -LiteralPath $result.Stage)){throw 'Now : replacement or closing without launch was not confirmed'}
+            if((Get-FileHash -LiteralPath $target).Hash -ne $newHash){throw 'Now : executable was not replaced at its original path'}
+            $launchMarker=Join-Path $directory 'started.txt'
+            if(-not (Test-Path -LiteralPath $launchMarker) -or [IO.File]::ReadAllText($launchMarker) -ne 'new'){throw 'Now : replacement executable did not launch automatically'}
+            if(Test-Path -LiteralPath $result.Stage){throw 'Now : private stage was not cleaned'}
             $backups=@(Get-ChildItem -LiteralPath $directory -Filter '*.backup-*')
             if($backups.Count){throw 'Now : old version left beside the target'}
         }elseif((Get-FileHash -LiteralPath $target).Hash -ne $oldHash){throw "$case : previous executable changed"}
@@ -126,7 +124,7 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
         $child.Dispose();$child=$null;$result=$null
         Write-Host "Updater startup $case passed (simulated GitHub responses; actual UI/files/processes)."
     }
-    Write-Host 'Updater startup: 6 scenarios passed; real proposal buttons, offline, bad signature, wrong edition, tamper, secure staging, closing without launch, and settings. No live GitHub release or physical USB used.'
+    Write-Host 'Updater startup: 6 scenarios passed; real proposal buttons, offline, bad signature, wrong edition, tamper, secure staging, replacement and automatic launch, and settings. No live GitHub release or physical USB used.'
 }finally{
     if($child -and -not $child.HasExited){$child.Kill();$child.WaitForExit()};if($child){$child.Dispose()}
     if($result -and $result.Stage){
