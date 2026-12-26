@@ -165,6 +165,9 @@ try {
         }
         if ($expected -ne 'success') { Check (-not [string]::IsNullOrWhiteSpace($run.BlockingReason)) "$caseName : cause du blocage conservee" }
         if ($caseName -like 'antivirus_*') { Check ($script:ApplicationCalls -eq 0) 'Antivirus: aucune installation apres refus/arret'; if($caseName -eq 'antivirus_refuse'){Check ($run.BlockingReason -match '1602') 'Antivirus: cause 1602 conservee'} }
+        if ($caseName -eq 'avertissement') {
+            Check ($run.LastMessage -like 'Preparation terminee avec avertissement*') 'Avertissement : fin confirmee dans le message transmis'
+        }
         if ($caseName -eq 'erreur') { Check ($run.LastMessage -match '1603') 'Erreur : code 1603 visible' }
         if ($caseName -eq 'delai' -and -not $script:TriggerOnly) { Check ($run.BlockingReason -match 'Delai|delai') 'Delai : cause non masquee par avertissement' }
         if ($script:TriggerOnly) { Check ($script:WaitCalls -eq 0) "$caseName : aucune attente Windows Update" }

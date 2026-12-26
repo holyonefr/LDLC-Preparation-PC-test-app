@@ -234,8 +234,15 @@ function Wait-PreparationWindowsUpdateCompletion {
             # Never kill a native commit at the observation deadline. The bounded
             # observation budget excludes the actual Windows installation time.
             $deadline=$deadline.Add([datetime]::UtcNow-$started)
-            if($installation.RebootRequired){$state=[pscustomobject]@{Busy=$false;Remaining=0;RebootRequired=$true}}
-            else{$confirmedEmpty=0;Start-Sleep -Milliseconds $PollMilliseconds;continue}
+            if ($installation.RebootRequired) {
+                # The installation adapter already recorded the reboot warning.
+                $script:PendingReboot = $true
+                Write-Info 'Windows Update : verification finale a reprendre apres redemarrage.'
+                return
+            }
+            $confirmedEmpty = 0
+            Start-Sleep -Milliseconds $PollMilliseconds
+            continue
         }
         if ($state.RebootRequired -and -not $state.Busy) {
             $script:PendingReboot=$true

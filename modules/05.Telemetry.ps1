@@ -1182,7 +1182,13 @@ function Complete-LDLCTelemetryRun {
     elseif ($script:LDLCTelemetryRunStatus -eq 'stopped') { $reason = "Intervention incomplete ou interrompue a l'etape : $($script:LDLCTelemetryCurrentStep)." }
     else { $reason = "$displayStatus a l'etape : $($script:LDLCTelemetryCurrentStep). $($script:LDLCTelemetryLastMessage)" }
     $script:LDLCTelemetryBlockingReason = ConvertTo-LDLCTelemetryText $reason 6000
-    $script:LDLCTelemetryLastMessage = if ($reason) { "Validation bloquee : $reason" } else { 'Preparation terminee : validation automatique.' }
+    $script:LDLCTelemetryLastMessage = if ($script:LDLCTelemetryRunStatus -eq 'warning') {
+        "Preparation terminee avec avertissement : $reason"
+    } elseif ($reason) {
+        "Validation bloquee : $reason"
+    } else {
+        'Preparation terminee : validation automatique.'
+    }
     if ($script:LDLCTelemetryProgressPercent -lt 100 -and $script:LDLCTelemetryRunStatus -in @('success', 'warning')) {
         $script:LDLCTelemetryProgressPercent = 100
     }
