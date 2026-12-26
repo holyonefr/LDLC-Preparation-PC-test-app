@@ -2340,7 +2340,13 @@ function Complete-LDLCTelemetryRun {
     elseif ($script:LDLCTelemetryRunStatus -eq 'stopped') { $reason = "Intervention incomplete ou interrompue a l'etape : $($script:LDLCTelemetryCurrentStep)." }
     else { $reason = "$displayStatus a l'etape : $($script:LDLCTelemetryCurrentStep). $($script:LDLCTelemetryLastMessage)" }
     $script:LDLCTelemetryBlockingReason = ConvertTo-LDLCTelemetryText $reason 6000
-    $script:LDLCTelemetryLastMessage = if ($reason) { "Validation bloquee : $reason" } else { 'Preparation terminee : validation automatique.' }
+    $script:LDLCTelemetryLastMessage = if ($script:LDLCTelemetryRunStatus -eq 'warning') {
+        "Preparation terminee avec avertissement : $reason"
+    } elseif ($reason) {
+        "Validation bloquee : $reason"
+    } else {
+        'Preparation terminee : validation automatique.'
+    }
     if ($script:LDLCTelemetryProgressPercent -lt 100 -and $script:LDLCTelemetryRunStatus -in @('success', 'warning')) {
         $script:LDLCTelemetryProgressPercent = 100
     }
@@ -11198,8 +11204,15 @@ function Wait-PreparationWindowsUpdateCompletion {
             # Never kill a native commit at the observation deadline. The bounded
             # observation budget excludes the actual Windows installation time.
             $deadline=$deadline.Add([datetime]::UtcNow-$started)
-            if($installation.RebootRequired){$state=[pscustomobject]@{Busy=$false;Remaining=0;RebootRequired=$true}}
-            else{$confirmedEmpty=0;Start-Sleep -Milliseconds $PollMilliseconds;continue}
+            if ($installation.RebootRequired) {
+                # The installation adapter already recorded the reboot warning.
+                $script:PendingReboot = $true
+                Write-Info 'Windows Update : verification finale a reprendre apres redemarrage.'
+                return
+            }
+            $confirmedEmpty = 0
+            Start-Sleep -Milliseconds $PollMilliseconds
+            continue
         }
         if ($state.RebootRequired -and -not $state.Busy) {
             $script:PendingReboot=$true
