@@ -16,7 +16,7 @@ public sealed class AllInAppUpdateDialog : Form
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam);
 
-    public AllInAppUpdateDialog(string edition, string version, byte[] brandBytes)
+    public AllInAppUpdateDialog(string version, byte[] brandBytes)
     {
         using (var stream = new MemoryStream(brandBytes))
         using (var image = Image.FromStream(stream))
@@ -37,7 +37,7 @@ public sealed class AllInAppUpdateDialog : Form
         ClientSize = new Size((int)(880 * fit), (int)(440 * fit));
 
         release = new Label { Name = "AvailableVersion", BackColor = Color.Transparent, ForeColor = Color.White,
-            Text = edition + " : version " + version + " disponible.", TextAlign = ContentAlignment.MiddleCenter };
+            Text = "Version " + version + " disponible", TextAlign = ContentAlignment.MiddleCenter };
         update = CreateButton("UpdateNow", "Mettre \u00e0 jour maintenant", true);
         later = CreateButton("UpdateLater", "Plus tard", false);
         update.DialogResult = DialogResult.OK;

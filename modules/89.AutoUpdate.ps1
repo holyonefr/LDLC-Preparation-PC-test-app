@@ -142,7 +142,7 @@ function Test-PreparationExecutionBusy {
 }
 
 function Show-PreparationUpdateDialog {
-    param([string]$Edition, [version]$Version)
+    param([version]$Version)
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     if (-not ('AllInAppUpdateDialog' -as [type])) {
         $source = if ($script:PreparationUpdateDialogSource) {
@@ -157,12 +157,7 @@ function Show-PreparationUpdateDialog {
     } else {
         [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.png'))
     }
-    $editionName = switch ($Edition) {
-        'NUMERIKS' { "Numerik's" }
-        'BETA' { 'Bêta' }
-        default { $Edition }
-    }
-    $dialog = [AllInAppUpdateDialog]::new($editionName, $Version.ToString(), $brands)
+    $dialog = [AllInAppUpdateDialog]::new($Version.ToString(), $brands)
     try { return $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
 }
 
@@ -200,7 +195,7 @@ function Start-PreparationAutoUpdate {
             Write-Info ('Mise a jour non effectuee : le fichier existe deja : ' + $destinationName)
             return $false
         }
-        if (-not $migration -and -not (Show-PreparationUpdateDialog -Edition $identity.Edition -Version ([version]$manifest.Version))) {
+        if (-not $migration -and -not (Show-PreparationUpdateDialog -Version ([version]$manifest.Version))) {
             return $false
         }
         # Private staging under ProgramData. Never execute a helper from a shared

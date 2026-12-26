@@ -65,7 +65,7 @@ public static class UpdateStartupDriver {
                     foreach(Control control in f.Controls) {
                         Button button=control as Button;
                         if(button!=null && button.Name==choice) {
-                            if (f.Controls["AvailableVersion"].Text.IndexOf("9.0.0.0", StringComparison.Ordinal) < 0 ||
+                            if (f.Controls["AvailableVersion"].Text != "Version 9.0.0.0 disponible" ||
                                 !f.ClientRectangle.Contains(button.Bounds))
                                 throw new InvalidOperationException("The update dialog did not show the available version and a reachable action.");
                             string screenshot=Environment.GetEnvironmentVariable("ALL_IN_APP_UPDATE_SCREEN");
