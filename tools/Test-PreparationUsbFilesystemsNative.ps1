@@ -40,7 +40,7 @@ try{
             Assert-OwnedVirtualDisk $path $number
             Set-Disk -Number $number -IsReadOnly $true
             try{
-                Reject {Install-PreparationUpdateTransaction $target $source $newHash $oldHash} ($fs+': write-protected disk accepted')
+                Reject {Install-PreparationUpdateTransaction $target $source $newHash $oldHash (Join-Path $root ($fs+'-read-only.exe'))} ($fs+': write-protected disk accepted')
                 Assert ((Get-FileHash -LiteralPath $target).Hash -eq $oldHash) ($fs+': read-only attempt damaged previous version')
             }finally{Assert-OwnedVirtualDisk $path $number;Set-Disk -Number $number -IsReadOnly $false}
             $filler=Join-Path $drive 'fill.bin';$stream=$null
@@ -53,21 +53,25 @@ try{
                 try{for($i=0;$i -lt 256;$i++){$stream.Write($small,0,$small.Length)}}catch [IO.IOException]{}
             }finally{if($stream){try{$stream.Dispose()}catch [IO.IOException]{}}}
             try{
-                Reject {Install-PreparationUpdateTransaction $target $source $newHash $oldHash} ($fs+': full disk accepted')
+                Reject {Install-PreparationUpdateTransaction $target $source $newHash $oldHash (Join-Path $root ($fs+'-full.exe'))} ($fs+': full disk accepted')
                 Assert ((Get-FileHash -LiteralPath $target).Hash -eq $oldHash) ($fs+': full disk damaged previous version')
             }finally{Remove-Item -LiteralPath $filler -Force}
-            $backup=Install-PreparationUpdateTransaction $target $source $newHash $oldHash
+            $backup=Join-Path $root ($fs+'-previous.exe')
+            Install-PreparationUpdateTransaction $target $source $newHash $oldHash $backup
             Assert ((Get-FileHash -LiteralPath $target).Hash -eq $newHash) ($fs+': replacement hash mismatch')
             Assert ((Get-FileHash -LiteralPath $backup).Hash -eq $oldHash) ($fs+': backup corrupt')
-            function Move-Item {
-                [CmdletBinding()]param([string]$LiteralPath,[string]$Destination)
-                if($LiteralPath -like '*.update-*'){throw 'Injected rename failure after backup'}
-                Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -ErrorAction Stop
+            $move = ${function:Move-PreparationUpdateFile}
+            $script:corruptOnce = $true
+            function Move-PreparationUpdateFile {
+                param($Source, $Target)
+                & $move $Source $Target
+                if ($script:corruptOnce) { $script:corruptOnce = $false; [IO.File]::WriteAllText($Target, 'corrupt') }
             }
             try{
-                Reject {Install-PreparationUpdateTransaction $target $source $newHash $newHash} ($fs+': rename failure not reported')
-                Assert ((Get-FileHash -LiteralPath $target).Hash -eq $newHash) ($fs+': restoration after failed rename did not preserve current version')
-            }finally{Remove-Item function:Move-Item}
+                Reject {Install-PreparationUpdateTransaction $target $backup $oldHash $newHash (Join-Path $root ($fs+'-restore.exe'))} ($fs+': integrity failure not reported')
+                Assert ((Get-FileHash -LiteralPath $target).Hash -eq $newHash) ($fs+': rollback did not preserve current version')
+            }finally{ Set-Item Function:Move-PreparationUpdateFile -Value $move }
+            Assert (@(Get-ChildItem -LiteralPath $drive -Force | Where-Object Name -like 'portable*').Count -eq 1) ($fs+': staging or backup left beside executable')
             Assert ([IO.File]::ReadAllText($settings) -eq 'keep') ($fs+': settings changed')
             Write-Host ('Virtual USB '+$fs+' passed: replacement, flush, exact backup, read-only/full media refusal, rollback, settings. No physical removable device used.')
         }finally{

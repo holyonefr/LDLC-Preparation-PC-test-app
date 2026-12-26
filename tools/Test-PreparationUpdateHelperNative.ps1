@@ -1,4 +1,4 @@
-param([string]$RepositoryRoot=(Split-Path -Parent $PSScriptRoot))
+﻿param([string]$RepositoryRoot=(Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT'){throw 'Windows required for the native helper test.'}
 . (Join-Path $RepositoryRoot 'modules/89.AutoUpdate.ps1')
@@ -32,18 +32,52 @@ try {
     $oldProcess=Start-Process -FilePath $target -PassThru
     @{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';Target=$target;Downloaded=$downloaded;Hash=$newHash;ExpectedOldHash=$oldHash;ParentId=$oldProcess.Id;ParentStart=$oldProcess.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
     $helper=Join-Path $stage 'updater.ps1'
-    [IO.File]::WriteAllText($helper,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
-    $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru
+    $driver = @'
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @"
+using System.IO;
+using System.Windows.Forms;
+public static class UpdateCompletionDriver {
+    private static Timer timer;
+    public static void Start(string targetDirectory, string workspace) {
+        timer = new Timer();
+        timer.Interval = 100;
+        timer.Tick += delegate {
+            foreach (Form form in Application.OpenForms) {
+                if (form.Text != "Mise à jour terminée.") continue;
+                foreach (Control control in form.Controls) {
+                    Button button = control as Button;
+                    if (button == null || button.Text != "Lancer All in App") continue;
+                    timer.Stop();
+                    bool ready = !File.Exists(Path.Combine(targetDirectory, "started.txt"))
+                        && File.Exists(Path.Combine(workspace, "previous.exe"))
+                        && Directory.GetFiles(targetDirectory, "*.backup-*").Length == 0;
+                    File.WriteAllText(Path.Combine(targetDirectory, "completion-click.txt"), ready ? "verified" : "invalid");
+                    button.PerformClick();
+                    return;
+                }
+            }
+        };
+        timer.Start();
+    }
+}
+"@
+$testJob = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'job.json') -Raw | ConvertFrom-Json
+[UpdateCompletionDriver]::Start((Split-Path -Parent $testJob.Target), $PSScriptRoot)
+'@
+    [IO.File]::WriteAllText($helper,($driver + "`n" + (Get-PreparationUpdateHelper)),(New-Object Text.UTF8Encoding($true)))
+    $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru
     if(-not $helperProcess.WaitForExit(30000)){throw 'Independent helper did not exit (possible diagnostic dialog).'}
     if($helperProcess.ExitCode -ne 0){throw ('Helper failed: '+$helperProcess.ExitCode)}
     if(-not $oldProcess.HasExited){throw 'Parent was not awaited'}
     if((Get-FileHash -LiteralPath $target).Hash -ne $newHash){throw 'Target hash mismatch'}
-    $backups=@(Get-ChildItem -LiteralPath $usb -Filter '*.backup-*')
-    if($backups.Count -ne 1 -or (Get-FileHash -LiteralPath $backups[0].FullName).Hash -ne $oldHash){throw 'Old EXE backup missing/corrupt'}
+    if(@(Get-ChildItem -LiteralPath $usb -Filter '*.backup-*' -Force).Count){throw 'Visible backup created beside the target'}
+    if([IO.File]::ReadAllText((Join-Path $usb 'completion-click.txt')) -ne 'verified'){throw 'Completion button did not precede the application launch'}
     if([IO.File]::ReadAllText($settings) -ne 'keep'){throw 'Settings changed'}
     if([IO.File]::ReadAllText((Join-Path $usb 'started.txt')) -ne 'new'){throw 'Updated executable did not restart'}
     if(Test-Path -LiteralPath $stage){throw 'Private stage not cleaned'}
-    Write-Host 'Native independent helper passed: orphaned-worker guard and abandoned-lock recovery, running parent awaited, real EXE replacement, exact backup, SelfTest, automatic restart, settings preserved, apostrophe/spaces path, stage cleanup. Disk folder simulates USB; no removable device used.'
+    Write-Host 'Native independent helper passed: preparation guard, parent awaited, real EXE replacement, private temporary recovery, real completion button before launch, settings preserved, stage cleanup. Disk folder simulates USB.'
 } finally {
     foreach($process in @($helperProcess,$oldProcess,$busyProcess)){if($process -and -not $process.HasExited){$process.Kill();$process.WaitForExit()};if($process){$process.Dispose()}}
     if($orphanHandle){$orphanHandle.Dispose()}

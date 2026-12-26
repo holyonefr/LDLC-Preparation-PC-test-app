@@ -55,3 +55,5 @@ Les tests natifs couvrent les vrais boutons et processus avec des réponses GitH
 Sur FAT/exFAT, les renommages ne forment pas une transaction résistante à une coupure physique. Ne pas retirer la clé pendant l’opération. Le composant ne modifie que l’EXE : si une future version exige une nouvelle configuration runtime ou des fichiers annexes, faire évoluer et valider le contrat de paquet avant de la publier.
 
 Une rotation de clé exige une migration de confiance validée ; ne pas créer une nouvelle autorité à chaque release.
+
+À partir de 2.7.3, la fenêtre **Mise à jour terminée.** propose le bouton **Lancer All in App**. La copie de secours temporaire est conservée dans le dossier privé de remplacement et supprimée après une mise à jour réussie. Les clients 2.7.1 et 2.7.2 exécutent encore leur ancien mécanisme pendant leur passage à 2.7.3.
