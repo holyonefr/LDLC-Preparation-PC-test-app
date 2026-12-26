@@ -61,3 +61,5 @@ Une rotation de clé exige une migration de confiance validée ; ne pas créer u
 Si le contrôle d’application de Windows bloque l’autotest du fichier téléchargé, le remplacement s’arrête avant de modifier l’EXE. Le journal CodeIntegrity du poste permet d’identifier la règle en cause. La signature du manifeste et la signature Authenticode du fichier EXE répondent à deux contrôles différents.
 
 Si un ancien updater lance la 2.7.6 sous un ancien nom officiel, la 2.7.6 vérifie son empreinte dans le manifeste signé de sa version, se relance sous le nom correct puis retire le fichier au nom précédent.
+
+La 2.7.7 affiche la nouvelle fenêtre de confirmation commune LDLC / Numerik’s. La version proposée vient du manifeste signé. Elle apparaît lors des recherches lancées depuis la 2.7.7.

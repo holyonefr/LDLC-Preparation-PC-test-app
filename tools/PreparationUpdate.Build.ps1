@@ -43,5 +43,16 @@ function Add-PreparationUpdateIdentity {
     param([string]$Content, [string]$Root)
     $identity = Get-PreparationUpdateBuildIdentity -Root $Root | ConvertTo-Json -Compress
     $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($identity))
-    return $Content.Replace('$script:PreparationUpdateIdentity = $null', ('$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $base64 + ''')) | ConvertFrom-Json'))
+    $Content = $Content.Replace('$script:PreparationUpdateIdentity = $null', ('$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $base64 + ''')) | ConvertFrom-Json'))
+    foreach ($asset in @{
+        PreparationUpdateDialogSource = 'UpdateDialog.cs'
+        PreparationUpdateDialogBrands = 'update-brands.png'
+    }.GetEnumerator()) {
+        $marker = '$script:' + $asset.Key + ' = $null'
+        if ($Content.Contains($marker)) {
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $Root ('assets/' + $asset.Value)))
+            $Content = $Content.Replace($marker, ('$script:' + $asset.Key + " = '" + [Convert]::ToBase64String($bytes) + "'"))
+        }
+    }
+    return $Content
 }

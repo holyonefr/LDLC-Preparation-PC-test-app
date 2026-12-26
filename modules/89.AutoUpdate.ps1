@@ -1,5 +1,7 @@
 ﻿# Shared updater. Identity and trust are embedded at build time, never read from USB.
 $script:PreparationUpdateIdentity = $null
+$script:PreparationUpdateDialogSource = $null
+$script:PreparationUpdateDialogBrands = $null
 
 function Read-PreparationSignedUpdate {
     param([string]$Envelope, $Identity, [version]$CurrentVersion, [switch]$IncludeCurrent)
@@ -139,6 +141,31 @@ function Test-PreparationExecutionBusy {
     }finally{if($held){$lock.ReleaseMutex()};$lock.Dispose()}
 }
 
+function Show-PreparationUpdateDialog {
+    param([string]$Edition, [version]$Version)
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    if (-not ('AllInAppUpdateDialog' -as [type])) {
+        $source = if ($script:PreparationUpdateDialogSource) {
+            [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:PreparationUpdateDialogSource))
+        } else {
+            Get-Content -LiteralPath (Join-Path $PSScriptRoot '../assets/UpdateDialog.cs') -Raw
+        }
+        Add-Type -TypeDefinition $source -ReferencedAssemblies System.Windows.Forms, System.Drawing
+    }
+    [byte[]]$brands = if ($script:PreparationUpdateDialogBrands) {
+        [Convert]::FromBase64String($script:PreparationUpdateDialogBrands)
+    } else {
+        [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.png'))
+    }
+    $editionName = switch ($Edition) {
+        'NUMERIKS' { "Numerik's" }
+        'BETA' { 'Bêta' }
+        default { $Edition }
+    }
+    $dialog = [AllInAppUpdateDialog]::new($editionName, $Version.ToString(), $brands)
+    try { return $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
+}
+
 function Start-PreparationAutoUpdate {
     # Called only by the interactive main UI after obtaining the preparation mutex,
     # before its worker exists. Workers/tests/preview never reach this hook.
@@ -173,17 +200,8 @@ function Start-PreparationAutoUpdate {
             Write-Info ('Mise a jour non effectuee : le fichier existe deja : ' + $destinationName)
             return $false
         }
-        if (-not $migration) {
-            Add-Type -AssemblyName System.Windows.Forms
-            $dialog = New-Object Windows.Forms.Form
-            $dialog.Text = 'Mise a jour All in App'; $dialog.Width=440; $dialog.Height=170; $dialog.StartPosition='CenterScreen'
-            $label = New-Object Windows.Forms.Label
-            $label.Text = $identity.Edition + ' : version ' + $manifest.Version + ' disponible.'; $label.SetBounds(20,20,390,30)
-            $now = New-Object Windows.Forms.Button; $now.Text='Mettre a jour maintenant'; $now.SetBounds(20,70,200,30); $now.DialogResult='OK'
-            $later = New-Object Windows.Forms.Button; $later.Text='Plus tard'; $later.SetBounds(240,70,150,30); $later.DialogResult='Cancel'
-            $dialog.Controls.AddRange(@($label,$now,$later)); $dialog.CancelButton=$later
-            try { $accepted = $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
-            if (-not $accepted) { return $false }
+        if (-not $migration -and -not (Show-PreparationUpdateDialog -Edition $identity.Edition -Version ([version]$manifest.Version))) {
+            return $false
         }
         # Private staging under ProgramData. Never execute a helper from a shared
         # writable TEMP directory in an elevated process.

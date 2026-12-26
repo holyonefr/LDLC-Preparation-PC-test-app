@@ -60,11 +60,21 @@ public static class UpdateStartupDriver {
             var forms=new List<Form>();
             foreach(Form f in Application.OpenForms) forms.Add(f);
             foreach(Form f in forms) {
-                if(f.Text!="Mise a jour All in App") continue;
+                if(f.Name!="AllInAppUpdateDialog") continue;
                 try {
                     foreach(Control control in f.Controls) {
                         Button button=control as Button;
-                        if(button!=null && button.Text==choice) {
+                        if(button!=null && button.Name==choice) {
+                            if (f.Controls["AvailableVersion"].Text.IndexOf("9.0.0.0", StringComparison.Ordinal) < 0 ||
+                                !f.ClientRectangle.Contains(button.Bounds))
+                                throw new InvalidOperationException("The update dialog did not show the available version and a reachable action.");
+                            string screenshot=Environment.GetEnvironmentVariable("ALL_IN_APP_UPDATE_SCREEN");
+                            if (choice=="UpdateNow" && !String.IsNullOrEmpty(screenshot)) {
+                                using (var picture=new System.Drawing.Bitmap(f.Width, f.Height)) {
+                                    f.DrawToBitmap(picture, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
+                                    picture.Save(screenshot, System.Drawing.Imaging.ImageFormat.Png);
+                                }
+                            }
                             timer.Stop(); Clicked=choice; button.PerformClick(); return;
                         }
                     }
@@ -76,7 +86,8 @@ public static class UpdateStartupDriver {
     public static void Stop() {if(timer!=null){timer.Stop();timer.Dispose();}}
 }
 "@
-if($c.Case -in @('later','tamper','now')){[UpdateStartupDriver]::Start($(if($c.Case -eq 'later'){'Plus tard'}else{'Mettre a jour maintenant'}))}
+if($c.Case -ne 'now'){Remove-Item Env:ALL_IN_APP_UPDATE_SCREEN -ErrorAction SilentlyContinue}
+if($c.Case -in @('later','tamper','now')){[UpdateStartupDriver]::Start($(if($c.Case -eq 'later'){'UpdateLater'}else{'UpdateNow'}))}
 try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
 @{Clicked=[UpdateStartupDriver]::Clicked;DriverError=[UpdateStartupDriver]::Error;Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
 '@,(New-Object Text.UTF8Encoding($true)))
@@ -104,7 +115,7 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
         }
         $result=Get-Content -LiteralPath $resultPath -Raw|ConvertFrom-Json
         if([bool]$result.Accepted -ne ($case -in @('now','migrate'))){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : unexpected update decision. $detail"}
-        $expectedClick=if($case -eq 'later'){'Plus tard'}elseif($case -in @('tamper','now')){'Mettre a jour maintenant'}else{''}
+        $expectedClick=if($case -eq 'later'){'UpdateLater'}elseif($case -in @('tamper','now')){'UpdateNow'}else{''}
         if($result.DriverError -or $result.Clicked -ne $expectedClick){throw "$case : actual dialog button not exercised. $($result.DriverError)"}
         if([int]$result.Downloads -ne [int]($case -in @('tamper','now'))){throw "$case : untrusted or deferred download was performed"}
         if($case -ne 'now' -and $result.Stage -and (Test-Path -LiteralPath $result.Stage)){throw "$case : stage not cleaned"}
