@@ -16,6 +16,22 @@ public static class PreparationUiLaunchTest {
         }
         return null;
     }
+
+    private static void VerifyQuitLabel(Bitmap image, Rectangle button) {
+        Rectangle ink = Rectangle.Empty;
+        for (int y = button.Top; y < button.Bottom; y++) {
+            for (int x = button.Left; x < button.Right; x++) {
+                Color color = image.GetPixel(x, y);
+                if (color.R < 200 || color.G < 200 || color.B < 200) continue;
+                Rectangle pixel = new Rectangle(x, y, 1, 1);
+                ink = ink.IsEmpty ? pixel : Rectangle.Union(ink, pixel);
+            }
+        }
+        if (ink.Height < 5 || ink.Top < button.Top + 2 || ink.Bottom > button.Bottom - 2 ||
+            Math.Abs((ink.Top + ink.Bottom) - (button.Top + button.Bottom)) > 6 ||
+            Math.Abs((ink.Left + ink.Right) - (button.Left + button.Right)) > 6)
+            throw new InvalidOperationException("Quit text clipped or off-center: text=" + ink + ", button=" + button);
+    }
     public static string Run(Assembly assembly, string artifacts) {
         Exception failure=null; bool seen=false; string result=null; int pending=0;
         Stopwatch watch=Stopwatch.StartNew();
@@ -79,6 +95,7 @@ public static class PreparationUiLaunchTest {
                 using(Bitmap image=new Bitmap(form.Width,form.Height)) {
                     form.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));
                     image.Save(Path.Combine(artifacts,"ui-preview.png"),ImageFormat.Png);
+                    VerifyQuitLabel(image, bounds);
                 }
                 result=String.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "{{\"Visible\":true,\"MillisecondsToPreview\":{0},\"WindowWidth\":{1},\"WindowHeight\":{2},\"QuitLeft\":{3},\"QuitTop\":{4},\"QuitWidth\":{5},\"QuitHeight\":{6},\"QuitPreferredWidth\":{7},\"QuitPreferredHeight\":{8},\"QuitWhitePixels\":{9},\"QuitGlyphTop\":{10},\"QuitGlyphBottom\":{11},\"ProgressPanelBottom\":{12},\"FooterGap\":{13}}}",watch.ElapsedMilliseconds,form.ClientSize.Width,form.ClientSize.Height,bounds.Left,bounds.Top,bounds.Width,bounds.Height,preferred.Width,preferred.Height,whitePixels,minWhiteY,maxWhiteY,progressPanel.Bottom,bounds.Top-progressPanel.Bottom);

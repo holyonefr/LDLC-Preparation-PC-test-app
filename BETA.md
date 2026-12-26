@@ -96,3 +96,7 @@ Les installations matérielles sont simulées ; les téléchargements/signatures
 raccourcis réels sont distingués dans le rapport. Un GPU physique et l’épingle
 Chrome visible restent à vérifier sur poste. Les anciennes notes dans `beta/`
 et PASSATION_PROJET.md retracent les états antérieurs et leurs limites.
+
+## All in App 2.7.5
+
+L’aperçu Windows contrôle la position et la hauteur des pixels du libellé Quitter dans la capture de l’EXE compilé.
