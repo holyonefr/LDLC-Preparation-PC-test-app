@@ -60,7 +60,7 @@ function Invoke-LDLCDefaultAppsObservedClick($Control){
     $script:Ready=$script:ApplyChange
     return $true
 }
-function Close-LDLCDefaultAppsPage{param([switch]$ExistingDefaultPage)}
+function Close-LDLCDefaultAppsPage { throw 'Opening a Settings page must not close the existing Settings window.' }
 function Ensure-LDLCDefaultAppsUiAutomation{}
 function Start-Process{param($FilePath)$script:OpenedUri=$FilePath}
 function Get-LDLCEffectiveAssociation([string]$Association){
@@ -146,6 +146,8 @@ Assert-True (-not (Wait-LDLCDefaultAppConfirmation Chrome -TimeoutMilliseconds 1
 Reset-Case
 Open-LDLCDefaultAppPage -Uri 'ms-settings:defaultapps?registeredAppMachine=ChromeFixture' -Application Chrome
 Assert-True ($script:OpenedUri -match 'ChromeFixture' -and $script:Resets -eq 1) 'Reconnaissance et remise en haut de la fiche sans titre Chrome distinct.'
+Open-LDLCDefaultAppPage -Uri 'ms-settings:defaultapps?registeredAppUser=ChromeFixture' -Application Chrome
+Assert-True ($script:OpenedUri -match 'registeredAppUser' -and $script:Resets -eq 2) 'La navigation peut ouvrir une nouvelle fiche sans fermer Parametres.'
 Reset-Case;$script:Cancelled=$true
 Assert-Throws {Invoke-LDLCDefaultAppsUiAction -Kind BrowserDefault -Application Chrome} 'LDLC_STOP_REQUESTED'
 Assert-True ($script:Clicks -eq 0 -and $script:Invokes -eq 0) 'Quitter interrompt avant le clic.'
