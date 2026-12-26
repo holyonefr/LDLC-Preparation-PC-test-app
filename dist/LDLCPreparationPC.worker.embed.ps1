@@ -7858,7 +7858,6 @@ public static class LDLCDefaultAppsNative {
     [DllImport("user32.dll")] public static extern bool EnumWindows(LDLCEnumWindowsProc callback, IntPtr parameter);
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, LDLCEnumWindowsProc callback, IntPtr parameter);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(LDLCDefaultAppsPoint point);
     [DllImport("user32.dll")] public static extern bool SetPhysicalCursorPos(int x, int y);
     [StructLayout(LayoutKind.Sequential)] public struct MouseInput {
@@ -8631,7 +8630,7 @@ function Invoke-LDLCDefaultAppsUiAction {
 function Open-LDLCDefaultAppPage {
     param([string]$Uri, [ValidateSet('Chrome', 'Adobe')][string]$Application)
     Ensure-LDLCDefaultAppsUiAutomation
-    Close-LDLCDefaultAppsPage -ExistingDefaultPage
+    # Let the Settings URI navigate an existing window without closing its process.
     Start-Process -FilePath $Uri -ErrorAction Stop
     $tracking = @{ Seen = '' }
     $ready = Wait-LDLCDefaultAppsCondition -TimeoutMilliseconds 20000 -Probe {
@@ -8643,32 +8642,13 @@ function Open-LDLCDefaultAppPage {
                 $tracking.Seen = @($controls | Where-Object { $_.Name -match 'acrobat|adobe|chrome|pdf|html|defaut|default|choisi|select' } | Select-Object -First 18 |
                     ForEach-Object { "$($_.ControlType):$($_.Name)" }) -join ' | '
                 $page = Select-LDLCDefaultAppsControl -Controls $controls -Kind Page -Application $Application
-                if ($page) { $script:LDLCDefaultAppsOwnedPage = $window; [void](Move-LDLCDefaultAppsScroll -Root $root -Reset); return $true }
+                if ($page) { [void](Move-LDLCDefaultAppsScroll -Root $root -Reset); return $true }
             }
         }
         catch { if (Test-LDLCStopRequestError $_) { throw } }
         return $false
     }
     if (-not $ready) { throw "Fiche $Application non exposee par UIA apres 20s (URI non prise en charge, focus ou Parametres lents) : $Uri. UIA : $($tracking.Seen)" }
-}
-
-function Close-LDLCDefaultAppsPage {
-    param([switch]$ExistingDefaultPage)
-    $owned = $script:LDLCDefaultAppsOwnedPage
-    $script:LDLCDefaultAppsOwnedPage = $null
-    if (-not $owned -and -not $ExistingDefaultPage) { return }
-    foreach ($window in @(Get-LDLCDefaultAppsWindows | Where-Object IsSettings)) {
-        try {
-            if ($owned -and ($window.Handle -ne $owned.Handle -or $window.ProcessId -ne $owned.ProcessId)) { continue }
-            if (-not $owned) {
-                $controls = @(Get-LDLCDefaultAppsControls (Get-LDLCDefaultAppsRoot $window))
-                $page = (Select-LDLCDefaultAppsControl $controls Page -Application Adobe) -or (Select-LDLCDefaultAppsControl $controls Page -Application Chrome)
-                if (-not $page) { continue }
-            }
-            [void][LDLCDefaultAppsNative]::PostMessage($window.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 700
-        } catch { Write-Info "[DEFAULT-APPS] Fermeture de la fiche non confirmee : $($_.Exception.Message)" }
-    }
 }
 
 function Complete-LDLCDefaultAppsChoice {
@@ -8968,7 +8948,7 @@ function Invoke-LDLCDefaultAppConfiguration {
         if ($DeferFailureWarning) { Write-Info $failure } else { Write-Warn $failure }
         return $false
     }
-    finally { if ($entered) { Close-LDLCDefaultAppsPage; Exit-LDLCDefaultAppsCompact } }
+    finally { if ($entered) { Exit-LDLCDefaultAppsCompact } }
 }
 
 function Set-LDLCChromeDefaultBrowserWithUiAutomation {
@@ -9010,7 +8990,7 @@ function Set-LDLCChromeDefaultBrowserWithUiAutomation {
         # Chrome preference diagnostics are nonblocking at the user's request.
         Write-Info ('[DEFAULT-APPS][DIAGNOSTIC] ' + $failure)
         return $false
-    } finally { if ($entered) { Close-LDLCDefaultAppsPage; Exit-LDLCDefaultAppsCompact } }
+    } finally { if ($entered) { Exit-LDLCDefaultAppsCompact } }
 }
 
 function Set-LDLCAdobePdfDefaultWithUiAutomation {
