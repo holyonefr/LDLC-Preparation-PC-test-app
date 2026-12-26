@@ -2,7 +2,7 @@
 $script:PreparationUpdateIdentity = $null
 
 function Read-PreparationSignedUpdate {
-    param([string]$Envelope, $Identity, [version]$CurrentVersion)
+    param([string]$Envelope, $Identity, [version]$CurrentVersion, [switch]$IncludeCurrent)
     if (-not $Identity.PublicKeyXml) { throw 'Cle publique de mise a jour non configuree.' }
     $signed = $Envelope.TrimStart([char]0xfeff) | ConvertFrom-Json -ErrorAction Stop
     $bytes = [Convert]::FromBase64String($signed.Payload)
@@ -15,7 +15,7 @@ function Read-PreparationSignedUpdate {
     } finally { $rsa.Dispose() }
     $m = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
     if ($m.SchemaVersion -ne 1 -or $m.Edition -cne $Identity.Edition -or $m.Repository -cne $Identity.Repository) { throw 'Edition ou depot de mise a jour incorrect.' }
-    if ([version]$m.Version -le $CurrentVersion) { return $null }
+    if ([version]$m.Version -lt $CurrentVersion -or ([version]$m.Version -eq $CurrentVersion -and -not $IncludeCurrent)) { return $null }
     if ([datetime]::Parse($m.ExpiresUtc).ToUniversalTime() -le [datetime]::UtcNow) { throw 'Manifeste expire.' }
     if ($m.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [long]$m.Size -lt 1024 -or [long]$m.Size -gt 134217728) { throw 'Empreinte ou taille invalide.' }
     $uri = [uri]$m.Url
@@ -73,25 +73,15 @@ function Receive-PreparationUpdateFile {
     }
 }
 
+function Get-PreparationVersionedExecutableName {
+    param([ValidateSet('LDLC','NUMERIKS','ADDON','BETA')][string]$Edition, [version]$Version)
+    return ('AllInApp-' + $Edition.ToUpperInvariant() + '-' + $Version.ToString(3) + '.exe')
+}
+
 function Move-PreparationUpdateFile {
     param([string]$Source, [string]$Target)
-    if ($PSVersionTable.PSEdition -eq 'Core') {
-        [IO.File]::Move($Source, $Target, $true)
-        return
-    }
-    if (-not ('PreparationUpdateNative' -as [type])) {
-        Add-Type @"
-using System.Runtime.InteropServices;
-public static class PreparationUpdateNative {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool MoveFileEx(string source, string target, int flags);
-}
-"@
-    }
-    # Replace the destination in one rename on the same volume, including FAT/exFAT.
-    if (-not [PreparationUpdateNative]::MoveFileEx($Source, $Target, 9)) {
-        throw (New-Object ComponentModel.Win32Exception ([Runtime.InteropServices.Marshal]::GetLastWin32Error()))
-    }
+    # A same-volume rename publishes the complete file without replacing an existing entry.
+    [IO.File]::Move($Source, $Target)
 }
 
 function Set-PreparationUpdateFile {
@@ -107,19 +97,16 @@ function Set-PreparationUpdateFile {
 }
 
 function Install-PreparationUpdateTransaction {
-    param([string]$Target, [string]$Downloaded, [string]$Hash, [string]$ExpectedOldHash, [string]$Backup)
+    param([string]$Target, [string]$Downloaded, [string]$Hash, [string]$ExpectedOldHash, [string]$Destination)
     if ((Get-FileHash -LiteralPath $Downloaded -Algorithm SHA256).Hash -ine $Hash) { throw 'Empreinte du telechargement invalide.' }
-    [IO.File]::Copy($Target, $Backup)
-    if ((Get-FileHash -LiteralPath $Backup -Algorithm SHA256).Hash -ine $ExpectedOldHash -or
-        (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $ExpectedOldHash) { throw 'Executable modifie depuis la verification.' }
-    Set-PreparationUpdateFile -Source $Downloaded -Target $Target -Hash $Hash
+    if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $ExpectedOldHash) { throw 'Executable modifie depuis la verification.' }
+
+    Set-PreparationUpdateFile -Source $Downloaded -Target $Destination -Hash $Hash
     try {
-        if ((Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres remplacement en echec.' }
+        if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres installation en echec.' }
     } catch {
-        $failure = $_
-        try { Set-PreparationUpdateFile -Source $Backup -Target $Target -Hash $ExpectedOldHash }
-        catch { throw ('Restauration impossible. ' + $_.Exception.Message) }
-        throw $failure
+        [IO.File]::Delete($Destination)
+        throw
     }
 }
 
@@ -170,28 +157,48 @@ function Start-PreparationAutoUpdate {
         # It avoids unauthenticated API rate limits shared by technicians on one NAT.
         $name='update-'+$identity.Edition+'.json'
         $envelope=Get-PreparationUpdateEnvelope -Url ('https://github.com/'+$releaseRepository+'/releases/latest/download/'+$name)
-        $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current
+        $fileName = [IO.Path]::GetFileName($target)
+        $currentName = Get-PreparationVersionedExecutableName $identity.Edition $current
+        # Older updaters may install this exact release under its former official name.
+        $oldNamePattern = '^AllInApp-' + [regex]::Escape($identity.Edition) + '-([0-9]+\.[0-9]+\.[0-9]+)\.exe$'
+        $renamedByLegacyUpdater = $fileName -match $oldNamePattern -and [version]$Matches[1] -lt [version]$current.ToString(3)
+        $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current -IncludeCurrent:$renamedByLegacyUpdater
         if (-not $manifest) { return $false }
-        Add-Type -AssemblyName System.Windows.Forms
-        $dialog = New-Object Windows.Forms.Form
-        $dialog.Text = 'Mise a jour All in App'; $dialog.Width=440; $dialog.Height=170; $dialog.StartPosition='CenterScreen'
-        $label = New-Object Windows.Forms.Label
-        $label.Text = $identity.Edition + ' : version ' + $manifest.Version + ' disponible.'; $label.SetBounds(20,20,390,30)
-        $now = New-Object Windows.Forms.Button; $now.Text='Mettre a jour maintenant'; $now.SetBounds(20,70,200,30); $now.DialogResult='OK'
-        $later = New-Object Windows.Forms.Button; $later.Text='Plus tard'; $later.SetBounds(240,70,150,30); $later.DialogResult='Cancel'
-        $dialog.Controls.AddRange(@($label,$now,$later)); $dialog.CancelButton=$later
-        try { $accepted = $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
-        if (-not $accepted) { return $false }
+        $migration = [version]$manifest.Version -eq $current
+        $expectedOldHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+        if ($migration -and $expectedOldHash -ine $manifest.Sha256) { return $false }
+        $destinationName = if ($migration) { $currentName } else { Get-PreparationVersionedExecutableName $identity.Edition ([version]$manifest.Version) }
+        $destination = Join-Path (Split-Path -Parent $target) $destinationName
+        if (Test-Path -LiteralPath $destination) {
+            Write-Info ('Mise a jour non effectuee : le fichier existe deja : ' + $destinationName)
+            return $false
+        }
+        if (-not $migration) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $dialog = New-Object Windows.Forms.Form
+            $dialog.Text = 'Mise a jour All in App'; $dialog.Width=440; $dialog.Height=170; $dialog.StartPosition='CenterScreen'
+            $label = New-Object Windows.Forms.Label
+            $label.Text = $identity.Edition + ' : version ' + $manifest.Version + ' disponible.'; $label.SetBounds(20,20,390,30)
+            $now = New-Object Windows.Forms.Button; $now.Text='Mettre a jour maintenant'; $now.SetBounds(20,70,200,30); $now.DialogResult='OK'
+            $later = New-Object Windows.Forms.Button; $later.Text='Plus tard'; $later.SetBounds(240,70,150,30); $later.DialogResult='Cancel'
+            $dialog.Controls.AddRange(@($label,$now,$later)); $dialog.CancelButton=$later
+            try { $accepted = $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
+            if (-not $accepted) { return $false }
+        }
         # Private staging under ProgramData. Never execute a helper from a shared
         # writable TEMP directory in an elevated process.
         $stage = New-PreparationPrivateWorkspace -Prefix AllInAppUpdate
         $downloaded = Join-Path $stage 'candidate.exe'
-        $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
-        $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
-        Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
+        if ($migration) {
+            [IO.File]::Copy($target, $downloaded)
+        } else {
+            $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
+            $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
+            Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
+        }
         if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
         Assert-PreparationUpdateExecutable -Path $downloaded -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$manifest.Version)
-        $job = @{ Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version; Target=$target; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
+        $job = @{ Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version; Target=$target; Destination=$destination; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=$expectedOldHash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
         $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
         $helper = Get-PreparationUpdateHelper
         $helperPath = Join-Path $stage 'updater.ps1'
@@ -217,8 +224,6 @@ function Get-PreparationUpdateHelper {
 $root = $PSScriptRoot
 $job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
 $lock = $null; $held = $false; $busyLock=$null; $busyHeld=$false
-$backup = Join-Path $root 'previous.exe'
-$keepBackup = $false
 try {
     $parent = Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
     if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart) {
@@ -236,43 +241,32 @@ try {
     $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
     if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }
     if ($probe.ExitCode -ne 0) { throw ('Autotest du nouveau binaire en echec : ' + $probe.ExitCode) }
-    try {
-        Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash -Backup $backup
-    }
-    catch {
-        if (Test-Path -LiteralPath $backup) {
-            $currentHash = (Get-FileHash -LiteralPath $job.Target -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-            $keepBackup = $currentHash -ine $job.ExpectedOldHash -and (Get-FileHash -LiteralPath $backup).Hash -ieq $job.ExpectedOldHash
-        }
-        throw
-    }
+    Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash -Destination $job.Destination
     $lock.ReleaseMutex(); $held=$false
     $busyLock.ReleaseMutex(); $busyHeld=$false
     try {
-        $launched = Start-Process -FilePath $job.Target -WorkingDirectory (Split-Path -Parent $job.Target) -WindowStyle Normal -PassThru -ErrorAction Stop
+        $launched = Start-Process -FilePath $job.Destination -WorkingDirectory (Split-Path -Parent $job.Destination) -WindowStyle Normal -PassThru -ErrorAction Stop
         if ($launched.WaitForExit(3000) -and $launched.ExitCode -ne 0) { throw ('Demarrage en echec : ' + $launched.ExitCode) }
     }
     catch {
-        $keepBackup = $true
-        try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
-        if (-not $held) { throw 'Nouvelle instance active ; restauration differee. Sauvegarde conservee.' }
-        try {$busyHeld=$busyLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$busyHeld=$true}
-        if(-not $busyHeld){throw 'Preparation active ; restauration differee. Sauvegarde conservee.'}
-        if ((Get-FileHash -LiteralPath $job.Target).Hash -ine $job.Hash) { throw 'Executable modifie ; restauration differee.' }
-        Set-PreparationUpdateFile -Source $backup -Target $job.Target -Hash $job.ExpectedOldHash
-        $keepBackup = $false
+        if ((Get-FileHash -LiteralPath $job.Destination -ErrorAction SilentlyContinue).Hash -ieq $job.Hash) {
+            [IO.File]::Delete($job.Destination)
+        }
         throw
     }
+    if ((Get-FileHash -LiteralPath $job.Target).Hash -ine $job.ExpectedOldHash) {
+        throw 'Ancien fichier modifie ; il a ete conserve.'
+    }
+    [IO.File]::Delete($job.Target)
 } catch {
     $failure=$_.Exception.Message
     try { [IO.File]::AppendAllText(($job.Target+'.update-error.log'), ([datetime]::UtcNow.ToString('o')+' '+$failure+[Environment]::NewLine)) } catch {}
     Add-Type -AssemblyName System.Windows.Forms
-    if ($keepBackup) { $failure += [Environment]::NewLine + 'Copie de secours : ' + $backup }
     [void][Windows.Forms.MessageBox]::Show(('Mise à jour interrompue. ' + $failure), 'All in App')
 } finally {
     if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
     if($busyHeld){$busyLock.ReleaseMutex()};if($busyLock){$busyLock.Dispose()}
-    if (-not $keepBackup) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 '@
 }

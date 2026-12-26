@@ -21,7 +21,7 @@ Les noms publics sont donc uniques :
 | ADDON | AllInApp-ADDON-2.7.1.exe | update-ADDON.json |
 | Bêta | AllInApp-BETA-2.7.1.exe | update-BETA.json |
 
-Le programme remplace son propre chemin d’exécution, même si le technicien l’a renommé. Il conserve les fichiers de paramètres. Un test natif vérifie le lancement du binaire renommé sans fichier de configuration compagnon.
+À partir de 2.7.6, le programme installe l’EXE dans le même dossier sous le nom officiel de la nouvelle version, puis retire le fichier qui l’a lancé. Il conserve les fichiers de paramètres. Un test natif vérifie le lancement du binaire renommé sans fichier de configuration compagnon.
 
 ## Publier une version validée
 
@@ -48,7 +48,7 @@ Le manifeste contient le dépôt source, l’édition, la version réelle de l�
 
 Le client utilise la route GitHub `releases/latest/download/update-EDITION.json`, qui sélectionne la dernière release officielle. Aucun jeton ni appel à l’API GitHub limitée à 60 requêtes anonymes par heure n’est nécessaire. La lecture du manifeste est bornée en taille et en durée. Une erreur réseau permet de continuer normalement sans mise à jour.
 
-Après accord, le téléchargement affiche sa progression. Le helper PowerShell indépendant attend la fin du parent et reprend les verrous d’interface et de préparation. Le worker conserve un verrou machine pendant son travail, même si l’interface se ferme anormalement. Le helper vérifie l’empreinte et l’identité interne, exécute le `-SelfTest` contractuel, copie sur le volume cible, force l’écriture du fichier, vérifie, sauvegarde puis remplace l’EXE et relance. Les échecs de remplacement restaurent la sauvegarde. Un échec de démarrage détecté immédiatement permet aussi la restauration si aucune autre instance n’a démarré. La copie de secours temporaire est supprimée après le démarrage. Elle est conservée dans le dossier privé si la restauration échoue.
+Après accord, le téléchargement affiche sa progression. Le helper PowerShell indépendant attend la fin du parent et reprend les verrous d’interface et de préparation. Le worker conserve un verrou machine pendant son travail, même si l’interface se ferme anormalement. Le helper vérifie l’empreinte et l’identité interne, exécute le `-SelfTest` contractuel, copie sur le volume cible, force l’écriture du fichier et vérifie le nouveau fichier avant de le lancer. Il conserve l’ancien EXE jusqu’au démarrage du nouveau et refuse tout écrasement du nom de destination.
 
 Les tests natifs couvrent les vrais boutons et processus avec des réponses GitHub simulées, la signature, la mauvaise édition, les paramètres, les verrous et les échecs d’écriture. Les supports FAT32/exFAT/NTFS sont testés sur des volumes VHDX dédiés ; ils ne sont pas des clés physiques.
 
@@ -59,3 +59,5 @@ Une rotation de clé exige une migration de confiance validée ; ne pas créer u
 À partir de 2.7.4, le clic sur **Mettre à jour maintenant** suffit pour remplacer l’EXE et ouvrir la nouvelle version. La version installée déclenche sa propre mise à jour. La 2.7.3 affiche donc encore son bouton **Lancer All in App** pendant le passage automatique à la 2.7.4.
 
 Si le contrôle d’application de Windows bloque l’autotest du fichier téléchargé, le remplacement s’arrête avant de modifier l’EXE. Le journal CodeIntegrity du poste permet d’identifier la règle en cause. La signature du manifeste et la signature Authenticode du fichier EXE répondent à deux contrôles différents.
+
+Si un ancien updater lance la 2.7.6 sous un ancien nom officiel, la 2.7.6 vérifie son empreinte dans le manifeste signé de sa version, se relance sous le nom correct puis retire le fichier au nom précédent.

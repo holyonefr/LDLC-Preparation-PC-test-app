@@ -80,9 +80,10 @@ if($c.Case -in @('later','tamper','now')){[UpdateStartupDriver]::Start($(if($c.C
 try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
 @{Clicked=[UpdateStartupDriver]::Clicked;DriverError=[UpdateStartupDriver]::Error;Accepted=$accepted;Stage=$script:stagePath;Protected=$script:protected;Rules=$script:rules;Downloads=$script:downloads}|ConvertTo-Json|Set-Content -LiteralPath $c.Result -Encoding UTF8
 '@,(New-Object Text.UTF8Encoding($true)))
-    foreach($case in @('later','offline','bad-signature','wrong-edition','tamper','now')){
+    foreach($case in @('later','offline','bad-signature','wrong-edition','tamper','now','migrate')){
         $directory=Join-Path $root $case;[void](New-Item -ItemType Directory -Path $directory)
-        $target=Join-Path $directory "portable's old.exe";Copy-Item -LiteralPath $old -Destination $target
+        $target=Join-Path $directory $(if($case -eq 'migrate'){'AllInApp-LDLC-1.0.0.exe'}else{"portable's old.exe"})
+        Copy-Item -LiteralPath $(if($case -eq 'migrate'){$new}else{$old}) -Destination $target
         [IO.File]::WriteAllText((Join-Path $directory 'settings.json'),'keep')
         $m=@{SchemaVersion=1;Edition=$(if($case -eq 'wrong-edition'){'NUMERIKS'}else{'LDLC'});Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';ExpiresUtc=[datetime]::UtcNow.AddDays(1).ToString('o');Sha256=$newHash;Size=(Get-Item -LiteralPath $new).Length;Url='https://github.com/holyonefr/All-in-App-Releases/releases/download/test/new.exe'}
         $bytes=[Text.Encoding]::UTF8.GetBytes(($m|ConvertTo-Json -Compress))
@@ -102,7 +103,7 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
             throw "$case : startup child failed. $detail"
         }
         $result=Get-Content -LiteralPath $resultPath -Raw|ConvertFrom-Json
-        if([bool]$result.Accepted -ne ($case -eq 'now')){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : unexpected update decision. $detail"}
+        if([bool]$result.Accepted -ne ($case -in @('now','migrate'))){$detail=Get-Content -LiteralPath (Join-Path $directory stdout.txt) -Raw;throw "$case : unexpected update decision. $detail"}
         $expectedClick=if($case -eq 'later'){'Plus tard'}elseif($case -in @('tamper','now')){'Mettre a jour maintenant'}else{''}
         if($result.DriverError -or $result.Clicked -ne $expectedClick){throw "$case : actual dialog button not exercised. $($result.DriverError)"}
         if([int]$result.Downloads -ne [int]($case -in @('tamper','now'))){throw "$case : untrusted or deferred download was performed"}
@@ -110,13 +111,15 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
         if($result.Downloads -gt 0){
             if(-not $result.Protected -or @($result.Rules|Where-Object {$_ -notin @('S-1-5-18','S-1-5-32-544')}).Count){throw "$case : staging ACL is not private"}
         }
-        if($case -eq 'now'){
+        if($case -in @('now','migrate')){
             $deadline=[datetime]::UtcNow.AddSeconds(45)
-            while((Test-Path -LiteralPath $result.Stage) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
-            if((Get-FileHash -LiteralPath $target).Hash -ne $newHash){throw 'Now : executable was not replaced at its original path'}
+            while(((Test-Path -LiteralPath $target) -or ($result.Stage -and (Test-Path -LiteralPath $result.Stage))) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+            $destination=Join-Path $directory 'AllInApp-LDLC-9.0.0.exe'
+            if((Get-FileHash -LiteralPath $destination).Hash -ne $newHash){throw 'Now : new executable was not installed under its official name'}
+            if(Test-Path -LiteralPath $target){throw 'Now : the old executable was not removed'}
             $launchMarker=Join-Path $directory 'started.txt'
             if(-not (Test-Path -LiteralPath $launchMarker) -or [IO.File]::ReadAllText($launchMarker) -ne 'new'){throw 'Now : replacement executable did not launch automatically'}
-            if(Test-Path -LiteralPath $result.Stage){throw 'Now : private stage was not cleaned'}
+            if($result.Stage -and (Test-Path -LiteralPath $result.Stage)){throw 'Now : private stage was not cleaned'}
             $backups=@(Get-ChildItem -LiteralPath $directory -Filter '*.backup-*')
             if($backups.Count){throw 'Now : old version left beside the target'}
         }elseif((Get-FileHash -LiteralPath $target).Hash -ne $oldHash){throw "$case : previous executable changed"}
@@ -124,7 +127,7 @@ try{$accepted=Start-PreparationAutoUpdate}finally{[UpdateStartupDriver]::Stop()}
         $child.Dispose();$child=$null;$result=$null
         Write-Host "Updater startup $case passed (simulated GitHub responses; actual UI/files/processes)."
     }
-    Write-Host 'Updater startup: 6 scenarios passed; real proposal buttons, offline, bad signature, wrong edition, tamper, secure staging, replacement and automatic launch, and settings. No live GitHub release or physical USB used.'
+    Write-Host 'Updater startup: 7 scenarios passed; real proposal buttons, offline, bad signature, wrong edition, tamper, secure staging, versioned installation, legacy-name migration, automatic launch, and settings. No live GitHub release or physical USB used.'
 }finally{
     if($child -and -not $child.HasExited){$child.Kill();$child.WaitForExit()};if($child){$child.Dispose()}
     if($result -and $result.Stage){
