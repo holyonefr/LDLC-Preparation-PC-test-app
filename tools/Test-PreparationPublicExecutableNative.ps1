@@ -7,7 +7,8 @@ $exe=@(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot dist) -Filter '*.ex
 if($exe.Count -ne 1){throw 'One edition EXE expected.'}
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('AIA-Public-'+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $dir)
-$name='AllInApp-'+$identity.Edition+'-2.7.0.exe';$target=Join-Path $dir $name
+$version=([version]$exe[0].VersionInfo.FileVersion).ToString(3)
+$name='AllInApp-'+$identity.Edition+'-'+$version+'.exe';$target=Join-Path $dir $name
 $process=$null
 $saved=@{};foreach($n in @('LDLC_TELEMETRY_DISABLED','ProgramData','TEMP','TMP')){$saved[$n]=[Environment]::GetEnvironmentVariable($n,'Process')}
 try{

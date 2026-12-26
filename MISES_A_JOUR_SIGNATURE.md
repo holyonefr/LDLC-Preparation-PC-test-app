@@ -1,10 +1,10 @@
 # Signature et distribution All in App
 
-Le dépôt public [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases) contient la distribution, sans sources applicatives ni clé privée. La clé publique officielle RSA 3072 bits est intégrée aux quatre profils `sync/update-trust.json`. Elle a été créée le 14 décembre 2026 à la demande du propriétaire.
+Le dépôt public [holyonefr/All-in-App-Releases](https://github.com/holyonefr/All-in-App-Releases) contient la distribution, sans sources applicatives ni clé privée. La clé publique officielle RSA 3072 bits est intégrée aux quatre profils `sync/update-trust.json`. Elle est utilisée à partir de la première version publique, 2.7.1. Les candidats 2.7.0 doivent être remplacés une fois sur les clés USB.
 
-Empreinte SHA-256 SPKI : `AEF8CD4107E0E5E9E30F21DE20DF1CA41E5107BE7B55E90EAC7200BC5F47C4D1`.
+Empreinte SHA-256 SPKI : `BA2C8F1A0192FDDCDE98A7D94ECD935A0DDB79C0529A0BBDCA4D209574834E9B`.
 
-La clé privée est conservée hors Git dans un dossier protégé ; une sauvegarde PKCS8 chiffrée et une copie XML privée sont fournies séparément au propriétaire. **Récupérer cette sauvegarde et conserver le même signataire pour les prochaines versions.** Ne jamais ajouter la clé privée, son mot de passe ou des paramètres de technicien aux dépôts, aux releases ou aux clés USB d’exploitation. Le build refuse les paramètres RSA privés et embarque uniquement un XML public canonique.
+La clé privée est conservée hors Git dans un dossier protégé. La sauvegarde PKCS8 est chiffrée. Son code de récupération doit être conservé séparément. **Récupérer cette sauvegarde et conserver le même signataire pour les prochaines versions.** Ne jamais ajouter la clé privée, son mot de passe ou des paramètres de technicien aux dépôts, aux releases ou aux clés USB d’exploitation. Le build refuse les paramètres RSA privés et embarque uniquement un XML public canonique.
 
 ## Première installation
 
@@ -16,10 +16,10 @@ Les noms publics sont donc uniques :
 
 | Édition | EXE public | Manifeste |
 |---|---|---|
-| LDLC | AllInApp-LDLC-2.7.0.exe | update-LDLC.json |
-| Numerik’s | AllInApp-NUMERIKS-2.7.0.exe | update-NUMERIKS.json |
-| ADDON | AllInApp-ADDON-2.7.0.exe | update-ADDON.json |
-| Bêta | AllInApp-BETA-2.7.0.exe | update-BETA.json |
+| LDLC | AllInApp-LDLC-2.7.1.exe | update-LDLC.json |
+| Numerik’s | AllInApp-NUMERIKS-2.7.1.exe | update-NUMERIKS.json |
+| ADDON | AllInApp-ADDON-2.7.1.exe | update-ADDON.json |
+| Bêta | AllInApp-BETA-2.7.1.exe | update-BETA.json |
 
 Le programme remplace son propre chemin d’exécution, même si le technicien l’a renommé. Il conserve les fichiers de paramètres. Un test natif vérifie le lancement du binaire renommé sans fichier de configuration compagnon.
 
@@ -31,9 +31,9 @@ Le programme remplace son propre chemin d’exécution, même si le technicien l
 ```powershell
 ./tools/New-PreparationUpdateManifest.ps1 `
   -Executable ./dist/LDLCPreparationPC.exe `
-  -Edition LDLC -Tag v2.7.0 `
+  -Edition LDLC -Tag v2.7.1 `
   -ReleaseRepository holyonefr/All-in-App-Releases `
-  -AssetName AllInApp-LDLC-2.7.0.exe `
+  -AssetName AllInApp-LDLC-2.7.1.exe `
   -PrivateKeyXmlPath X:\PublicationPrivee\All-in-App-signing-private.xml `
   -OutputPath ./dist/update-LDLC.json
 ```
