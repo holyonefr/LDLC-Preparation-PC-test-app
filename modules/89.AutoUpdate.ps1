@@ -1,4 +1,5 @@
 ﻿# Shared updater. Identity and trust are embedded at build time, never read from USB.
+$script:UpdateSurface = $null
 $script:PreparationUpdateIdentity = $null
 $script:PreparationUpdateDialogSource = $null
 $script:PreparationUpdateDialogBrands = $null
@@ -66,7 +67,7 @@ function Receive-PreparationUpdateFile {
             $total += $read
             if ($total -gt $ExpectedSize -or [datetime]::UtcNow -gt $deadline) { throw 'Taille ou duree du telechargement depassee.' }
             $outputStream.Write($buffer, 0, $read)
-            if ($ProgressBar) { $ProgressBar.Value = [math]::Min(100, [int](100 * $total / $ExpectedSize)); [Windows.Forms.Application]::DoEvents() }
+            if ($ProgressBar) { $ProgressBar.Report('',(3 + [int](64 * $total / $ExpectedSize))) }
         }
         if ($total -ne $ExpectedSize) { throw 'Telechargement incomplet.' }
         $outputStream.Flush($true)
@@ -94,6 +95,7 @@ function Set-PreparationUpdateFile {
         $copyStream = [IO.File]::Open($staged, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::Read)
         try { $copyStream.Flush($true) } finally { $copyStream.Dispose() }
         if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -ine $Hash) { throw 'Copie USB corrompue.' }
+        if ($script:UpdateSurface) { $script:UpdateSurface.Report('Renommage du fichier .exe…',86) }
         Move-PreparationUpdateFile -Source $staged -Target $Target
     } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue } }
 }
@@ -105,6 +107,7 @@ function Install-PreparationUpdateTransaction {
 
     Set-PreparationUpdateFile -Source $Downloaded -Target $Destination -Hash $Hash
     try {
+        if ($script:UpdateSurface) { $script:UpdateSurface.Report('Vérification de la nouvelle version…',91) }
         if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $Hash) { throw 'Verification apres installation en echec.' }
     } catch {
         [IO.File]::Delete($Destination)
@@ -141,24 +144,25 @@ function Test-PreparationExecutionBusy {
     }finally{if($held){$lock.ReleaseMutex()};$lock.Dispose()}
 }
 
-function Show-PreparationUpdateDialog {
-    param([version]$Version)
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+function Get-PreparationDialogAssets {
+    $source = if ($script:PreparationUpdateDialogSource) {
+        $script:PreparationUpdateDialogSource
+    } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/UpdateDialog.cs'))) }
+    $art = if ($script:PreparationUpdateDialogBrands) {
+        $script:PreparationUpdateDialogBrands
+    } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.png'))) }
+    return @{Source=$source;Art=$art}
+}
+
+function Open-PreparationDialog {
+    param($Assets,$Edition,$Current,$Version)
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing
     if (-not ('AllInAppUpdateDialog' -as [type])) {
-        $source = if ($script:PreparationUpdateDialogSource) {
-            [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:PreparationUpdateDialogSource))
-        } else {
-            Get-Content -LiteralPath (Join-Path $PSScriptRoot '../assets/UpdateDialog.cs') -Raw
-        }
-        Add-Type -TypeDefinition $source -ReferencedAssemblies System.Windows.Forms, System.Drawing
+        $source=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Assets.Source))
+        Add-Type -TypeDefinition $source -ReferencedAssemblies System.Windows.Forms,System.Drawing
     }
-    [byte[]]$brands = if ($script:PreparationUpdateDialogBrands) {
-        [Convert]::FromBase64String($script:PreparationUpdateDialogBrands)
-    } else {
-        [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.png'))
-    }
-    $dialog = [AllInAppUpdateDialog]::new($Version.ToString(), $brands)
-    try { return $dialog.ShowDialog() -eq 'OK' } finally { $dialog.Dispose() }
+    return [AllInAppUpdateDialog]::Open($Edition,$Current,$Version,[Convert]::FromBase64String($Assets.Art))
 }
 
 function Start-PreparationAutoUpdate {
@@ -166,7 +170,8 @@ function Start-PreparationAutoUpdate {
     # before its worker exists. Workers/tests/preview never reach this hook.
     $identity = $script:PreparationUpdateIdentity
     if (-not $identity -or -not $identity.PublicKeyXml -or -not (Test-LDLCRunningAsExecutable)) { return $false }
-    $stage = $null; $form = $null
+    while ($true) {
+    $stage = $null; $current=$null; $problem="Impossible de vérifier les mises à jour. Vérifiez la connexion."
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         if (Test-PreparationExecutionBusy) { Write-Info 'Preparation active : aucune mise a jour proposee.'; return $false }
@@ -184,6 +189,7 @@ function Start-PreparationAutoUpdate {
         # Older updaters may install this exact release under its former official name.
         $oldNamePattern = '^AllInApp-' + [regex]::Escape($identity.Edition) + '-([0-9]+\.[0-9]+\.[0-9]+)\.exe$'
         $renamedByLegacyUpdater = $fileName -match $oldNamePattern -and [version]$Matches[1] -lt [version]$current.ToString(3)
+        $problem='Manifeste invalide ou expiré. Mise à jour refusée.'
         $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current -IncludeCurrent:$renamedByLegacyUpdater
         if (-not $manifest) { return $false }
         $migration = [version]$manifest.Version -eq $current
@@ -191,95 +197,197 @@ function Start-PreparationAutoUpdate {
         if ($migration -and $expectedOldHash -ine $manifest.Sha256) { return $false }
         $destinationName = if ($migration) { $currentName } else { Get-PreparationVersionedExecutableName $identity.Edition ([version]$manifest.Version) }
         $destination = Join-Path (Split-Path -Parent $target) $destinationName
-        if (Test-Path -LiteralPath $destination) {
-            Write-Info ('Mise a jour non effectuee : le fichier existe deja : ' + $destinationName)
-            return $false
-        }
-        if (-not $migration -and -not (Show-PreparationUpdateDialog -Version ([version]$manifest.Version))) {
-            return $false
-        }
-        # Private staging under ProgramData. Never execute a helper from a shared
-        # writable TEMP directory in an elevated process.
+        $problem="Impossible de démarrer la mise à jour. Vérifiez les autorisations Windows."
         $stage = New-PreparationPrivateWorkspace -Prefix AllInAppUpdate
-        $downloaded = Join-Path $stage 'candidate.exe'
-        if ($migration) {
-            [IO.File]::Copy($target, $downloaded)
-        } else {
-            $form=New-Object Windows.Forms.Form; $form.Text='Telechargement de la mise a jour'; $form.Width=440; $form.Height=110; $form.ControlBox=$false; $form.StartPosition='CenterScreen'
-            $bar=New-Object Windows.Forms.ProgressBar; $bar.SetBounds(20,20,380,25); $form.Controls.Add($bar); $form.Show()
-            Receive-PreparationUpdateFile -Url $manifest.Url -Path $downloaded -ExpectedSize $manifest.Size -ProgressBar $bar
+        $job = @{
+            Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version
+            Current=$current.ToString(); Url=$manifest.Url; Size=$manifest.Size; Migration=$migration
+            Target=$target; Destination=$destination; Downloaded=(Join-Path $stage 'candidate.exe')
+            Hash=$manifest.Sha256; ExpectedOldHash=$expectedOldHash; ParentId=$PID
+            ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
         }
-        if ((Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash -ine $manifest.Sha256) { throw 'Empreinte du binaire invalide.' }
-        Assert-PreparationUpdateExecutable -Path $downloaded -Edition $identity.Edition -Repository $identity.Repository -Version ([version]$manifest.Version)
-        $job = @{ Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version; Target=$target; Destination=$destination; Downloaded=$downloaded; Hash=$manifest.Sha256; ExpectedOldHash=$expectedOldHash; ParentId=$PID; ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks }
         $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
-        $helper = Get-PreparationUpdateHelper
         $helperPath = Join-Path $stage 'updater.ps1'
-        [IO.File]::WriteAllText($helperPath,$helper,(New-Object Text.UTF8Encoding($true)))
+        [IO.File]::WriteAllText($helperPath,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
         $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        [void](Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -ErrorAction Stop)
-        $stage = $null # helper now owns cleanup
-        return $true
+        $child=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -PassThru -ErrorAction Stop
+        [void]$child.Handle
+        try {
+            # The interactive app keeps its mutex until the helper has a trusted download.
+            $signal=Join-Path $stage 'release-parent'
+            while (-not $child.WaitForExit(80)) {
+                if ([IO.File]::Exists($signal)) { $stage=$null; return $true }
+            }
+            if ($child.ExitCode -ne 0) { throw $problem }
+            return $false
+        } finally { $child.Dispose() }
     } catch {
         Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
-        return $false
+        if (-not $current) { return $false }
+        $errorView=Open-PreparationDialog (Get-PreparationDialogAssets) $identity.Edition $current.ToString() ''
+        try {
+            $errorView.Fail($problem,$true)
+            if ($errorView.WaitChoice() -ne 'install') { return $false }
+        } finally { $errorView.Shutdown() }
     } finally {
-        if ($form) { $form.Dispose() }
         if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    }
+}
+
+function Update-PreparationLinks {
+    param($Job,$Saved)
+    $shell=New-Object -ComObject WScript.Shell
+    $folders=@((Split-Path -Parent $Job.Target))
+    foreach ($place in 'DesktopDirectory','CommonDesktopDirectory','StartMenu','CommonStartMenu') {
+        $folders+=[Environment]::GetFolderPath($place)
+    }
+    foreach ($folder in ($folders | Select-Object -Unique)) {
+        if (-not $folder -or -not [IO.Directory]::Exists($folder)) { continue }
+        $deep=$folder -ne (Split-Path -Parent $Job.Target)
+        foreach ($file in (Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -Recurse:$deep -ErrorAction SilentlyContinue)) {
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $link=$shell.CreateShortcut($file.FullName)
+            if ($link.TargetPath -ine $Job.Target) { continue }
+            $Saved[$file.FullName]=[IO.File]::ReadAllBytes($file.FullName)
+            $link.TargetPath=$Job.Destination
+            if ($link.IconLocation.Split(',')[0] -ieq $Job.Target) { $link.IconLocation=$Job.Destination+',0' }
+            $link.Save()
+            if ($shell.CreateShortcut($file.FullName).TargetPath -ine $Job.Destination) { throw 'Raccourci non enregistré.' }
+        }
     }
 }
 
 function Get-PreparationUpdateHelper {
-    $definitions = foreach ($name in @('Assert-PreparationUpdateExecutable', 'Move-PreparationUpdateFile', 'Set-PreparationUpdateFile', 'Install-PreparationUpdateTransaction')) {
+    $assets=Get-PreparationDialogAssets
+    $definitions = foreach ($name in @('Open-PreparationDialog','Receive-PreparationUpdateFile','Get-PreparationVersionedExecutableName',
+        'Assert-PreparationUpdateExecutable','Move-PreparationUpdateFile','Set-PreparationUpdateFile',
+        'Install-PreparationUpdateTransaction','Update-PreparationLinks')) {
         'function ' + $name + ' {' + (Get-Item -LiteralPath ('Function:' + $name)).ScriptBlock.ToString() + "`n}"
     }
-    return '$ErrorActionPreference = "Stop"' + "`n" + ($definitions -join "`n") + "`n" + @'
-$root = $PSScriptRoot
-$job = Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
-$lock = $null; $held = $false; $busyLock=$null; $busyHeld=$false
-try {
-    $parent = Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
-    if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart) {
-        if (-not $parent.WaitForExit(60000)) { throw 'Application encore active ; mise a jour annulee.' }
-    }
-    $lock = New-Object Threading.Mutex($false, 'LDLC_PREPTOOL_MUTEX')
-    try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
-    if (-not $held) { throw 'Preparation active ; mise a jour annulee.' }
-    $busyLock=New-Object Threading.Mutex($false, 'Global\AllInAppPreparationBusy')
-    try {$busyHeld=$busyLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$busyHeld=$true}
-    if(-not $busyHeld){throw 'Un worker de preparation est toujours actif ; mise a jour annulee.'}
-    if ((Get-FileHash -LiteralPath $job.Downloaded -Algorithm SHA256).Hash -ine $job.Hash) { throw 'Binaire corrompu avant autotest.' }
-    Assert-PreparationUpdateExecutable -Path $job.Downloaded -Edition $job.Edition -Repository $job.Repository -Version ([version]$job.Version)
-    # Every supported edition has a side-effect-free SelfTest startup contract.
-    $probe = Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
-    if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Autotest du nouveau binaire bloque.' }
-    if ($probe.ExitCode -ne 0) { throw ('Autotest du nouveau binaire en echec : ' + $probe.ExitCode) }
-    Install-PreparationUpdateTransaction -Target $job.Target -Downloaded $job.Downloaded -Hash $job.Hash -ExpectedOldHash $job.ExpectedOldHash -Destination $job.Destination
-    $lock.ReleaseMutex(); $held=$false
-    $busyLock.ReleaseMutex(); $busyHeld=$false
+    $header='$assets=@{Source="'+$assets.Source+'";Art="'+$assets.Art+'"}'
+    return $header + "`n" + ($definitions -join "`n") + "`n" + @'
+$ErrorActionPreference='Stop'
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$root=$PSScriptRoot
+$job=Get-Content -LiteralPath (Join-Path $root 'job.json') -Raw | ConvertFrom-Json
+$ui=Open-PreparationDialog $assets $job.Edition $job.Current $job.Version
+$script:UpdateSurface=$ui
+$released=$false
+$recovery=Join-Path $root 'previous.bin'
+$preserve=$false
+function Confirm-Image($path,$hash) {
+    if (-not [IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $hash) { throw 'Fichier absent ou modifié.' }
+}
+function Start-VerifiedApplication($path,$hash) {
+    $guard=[IO.File]::Open($path,'Open','Read','Read')
     try {
-        $launched = Start-Process -FilePath $job.Destination -WorkingDirectory (Split-Path -Parent $job.Destination) -WindowStyle Normal -PassThru -ErrorAction Stop
-        if ($launched.WaitForExit(3000) -and $launched.ExitCode -ne 0) { throw ('Demarrage en echec : ' + $launched.ExitCode) }
-    }
-    catch {
-        if ((Get-FileHash -LiteralPath $job.Destination -ErrorAction SilentlyContinue).Hash -ieq $job.Hash) {
-            [IO.File]::Delete($job.Destination)
+        Confirm-Image $path $hash
+        $app=Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) -WindowStyle Normal -PassThru -ErrorAction Stop
+        [void]$app.Handle
+        try { if ($app.WaitForExit(3000) -and $app.ExitCode -ne 0) { throw 'Échec du lancement.' } }
+        finally { $app.Dispose() }
+    } finally { $guard.Dispose() }
+}
+try {
+    if ($job.Migration) { $ui.BeginMigration() }
+    while ($true) {
+        $choice=$ui.WaitChoice()
+        if ($choice -ne 'install') {
+            if ($released -and $choice -eq 'later') {
+                try { Start-VerifiedApplication $job.Target $job.ExpectedOldHash }
+                catch { $ui.Fail("Windows bloque le lancement. Vérifiez les autorisations.",$true); continue }
+            }
+            break
         }
-        throw
+        $locks=@(); $saved=@{}; $installed=$false; $removed=$false
+        try {
+            $problem='Le fichier de destination existe déjà. Vérifiez le dossier.'
+            if (Test-Path -LiteralPath $job.Destination) { throw $problem }
+            $expected=Get-PreparationVersionedExecutableName $job.Edition ([version]$job.Version)
+            if ((Join-Path (Split-Path -Parent $job.Target) $expected) -cne $job.Destination) { throw 'Nom incorrect.' }
+            $problem='Téléchargement interrompu. Vérifiez votre connexion.'
+            [IO.File]::Delete($job.Downloaded)
+            if ($job.Migration) { [IO.File]::Copy($job.Target,$job.Downloaded) }
+            else {
+                $ui.Report('Téléchargement de la mise à jour…',3)
+                Receive-PreparationUpdateFile $job.Url $job.Downloaded $job.Size $ui
+            }
+            $problem="Fichier corrompu ou version incompatible. Installation annulée."
+            Confirm-Image $job.Downloaded $job.Hash
+            Assert-PreparationUpdateExecutable $job.Downloaded $job.Edition $job.Repository ([version]$job.Version)
+            $ui.Report('Installation de la mise à jour…',71)
+            $problem="L’application est encore ouverte. Fermez-la puis réessayez."
+            if (-not $released) {
+                $parent=Get-Process -Id $job.ParentId -ErrorAction SilentlyContinue
+                [IO.File]::WriteAllText((Join-Path $root 'release-parent'),'ready')
+                $released=$true
+                if ($parent -and $parent.StartTime.ToUniversalTime().Ticks -eq $job.ParentStart -and -not $parent.WaitForExit(60000)) { throw $problem }
+            }
+            foreach ($name in 'LDLC_PREPTOOL_MUTEX','Global\AllInAppPreparationBusy') {
+                $lock=New-Object Threading.Mutex($false,$name)
+                try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+                if (-not $held) { $lock.Dispose(); throw $problem }
+                $locks+=$lock
+            }
+            $problem="Windows a refusé le contrôle de démarrage du nouvel EXE."
+            $probe=Start-Process -FilePath $job.Downloaded -ArgumentList '-SelfTest' -PassThru -ErrorAction Stop
+            [void]$probe.Handle
+            try {
+                if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw $problem }
+                if ($probe.ExitCode -ne 0) { throw $problem }
+            } finally { $probe.Dispose() }
+            $problem="Installation impossible. Vérifiez l’espace, les droits et les fichiers ouverts."
+            [IO.File]::Copy($job.Target,$recovery,$true)
+            Confirm-Image $recovery $job.ExpectedOldHash
+            Install-PreparationUpdateTransaction $job.Target $job.Downloaded $job.Hash $job.ExpectedOldHash $job.Destination
+            $installed=$true
+            $problem='Nom, édition ou version du fichier installé incorrects.'
+            if ((Get-Item -LiteralPath $job.Destination).Name -cne $expected) { throw $problem }
+            Assert-PreparationUpdateExecutable $job.Destination $job.Edition $job.Repository ([version]$job.Version)
+            $problem='Impossible de mettre à jour un raccourci. Vérifiez les droits.'
+            Update-PreparationLinks $job $saved
+            $problem="Ancien EXE verrouillé ou modifié. Fermez-le et réessayez."
+            Confirm-Image $job.Target $job.ExpectedOldHash
+            Confirm-Image $job.Destination $job.Hash
+            [IO.File]::Delete($job.Downloaded)
+            [IO.File]::Delete($job.Target)
+            $removed=$true
+            if ([IO.File]::Exists($job.Target)) { throw $problem }
+            Confirm-Image $job.Destination $job.Hash
+            foreach ($mutex in $locks) { $mutex.ReleaseMutex(); $mutex.Dispose() }
+            $locks=@()
+            $ui.Complete()
+            if ($ui.WaitChoice() -eq 'launch') {
+                $problem="Lancement refusé par Windows. Vérifiez les autorisations."
+                Start-VerifiedApplication $job.Destination $job.Hash
+            }
+            break
+        } catch {
+            $errorText=$_.Exception.Message
+            try {
+                $script:UpdateSurface=$null
+                if ($removed) { Set-PreparationUpdateFile $recovery $job.Target $job.ExpectedOldHash }
+                Confirm-Image $job.Target $job.ExpectedOldHash
+                foreach ($path in $saved.Keys) { [IO.File]::WriteAllBytes($path,$saved[$path]) }
+                if ($installed) {
+                    Confirm-Image $job.Destination $job.Hash
+                    [IO.File]::Delete($job.Destination)
+                }
+                $ui.Fail($problem,$true)
+            } catch {
+                $preserve=[IO.File]::Exists($recovery)
+                $ui.Fail("Restauration incomplète. Vérifiez le dossier de l’application.",$false)
+                [void]$ui.WaitChoice()
+                break
+            } finally { $script:UpdateSurface=$ui }
+        } finally {
+            foreach ($mutex in $locks) { $mutex.ReleaseMutex(); $mutex.Dispose() }
+        }
     }
-    if ((Get-FileHash -LiteralPath $job.Target).Hash -ine $job.ExpectedOldHash) {
-        throw 'Ancien fichier modifie ; il a ete conserve.'
-    }
-    [IO.File]::Delete($job.Target)
-} catch {
-    $failure=$_.Exception.Message
-    try { [IO.File]::AppendAllText(($job.Target+'.update-error.log'), ([datetime]::UtcNow.ToString('o')+' '+$failure+[Environment]::NewLine)) } catch {}
-    Add-Type -AssemblyName System.Windows.Forms
-    [void][Windows.Forms.MessageBox]::Show(('Mise à jour interrompue. ' + $failure), 'All in App')
 } finally {
-    if ($held) { $lock.ReleaseMutex() }; if ($lock) { $lock.Dispose() }
-    if($busyHeld){$busyLock.ReleaseMutex()};if($busyLock){$busyLock.Dispose()}
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    $ui.Shutdown()
+    if (-not $preserve) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 '@
 }

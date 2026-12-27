@@ -36,7 +36,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force artifacts/candidate-tests | Out-Null
-          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationWuaApiNative','Test-PreparationWuaInstall','Test-PreparationWuaCancellationNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
+          foreach($test in @('Test-PreparationUpdateBuild','Test-PreparationAutoUpdate','Test-PreparationUpdateHelperNative','Test-PreparationUpdateStartupNative','Test-PreparationUpdateCandidateNative','Test-PreparationWuaApiNative','Test-PreparationWuaInstall','Test-PreparationWuaCancellationNative','Test-PreparationUsbFilesystemsNative','Test-PreparationPublicExecutableNative','Test-PreparationCompletionDiagnostics','Test-PreparationFinalSettings','Test-PreparationWindowsUpdateCompletion','Test-PreparationCompletion','Test-LDLCChromeTaskbarPin','Test-LDLCSyntax','Test-LDLCTelemetryStatus')){
             $env:LDLC_TELEMETRY_DISABLED=if($test -eq 'Test-LDLCTelemetryStatus'){'0'}else{'1'}
             $ErrorActionPreference='Continue'
             & powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1 | Tee-Object -Variable testOutput
@@ -98,6 +98,13 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           foreach($file in @(Get-ChildItem dist -File | Where-Object {$_.Extension -in @('.exe','.config','.ps1') -or $_.Name -eq 'SHA256SUMS.txt'})){git add -- $file.FullName}
           git add -- evidence/all-in-app-2026-12-14/windows-validation.json
+          $proof='evidence/update-dialog-2.7.8'
+          New-Item -ItemType Directory -Force $proof | Out-Null
+          foreach($case in @('candidate','now','slow','rollback')){
+            Copy-Item -Recurse -Force "artifacts/candidate-tests/$case" $proof
+          }
+          Copy-Item 'artifacts/candidate-tests/Test-PreparationUpdate*Native.log' $proof
+          git add -f -- $proof
           git diff --cached --quiet
           if($LASTEXITCODE -eq 1){
             git commit -m 'Build Windows-validated candidate [skip ci]'

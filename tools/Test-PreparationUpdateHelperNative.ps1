@@ -31,12 +31,22 @@ try {
     $settings=Join-Path $usb 'settings.json';[IO.File]::WriteAllText($settings,'keep')
     $oldProcess=Start-Process -FilePath $target -PassThru
     $destination=Join-Path $usb 'AllInApp-LDLC-9.0.0.exe'
-    @{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';Target=$target;Destination=$destination;Downloaded=$downloaded;Hash=$newHash;ExpectedOldHash=$oldHash;ParentId=$oldProcess.Id;ParentStart=$oldProcess.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+    @{Current='1.0.0.0';Edition='LDLC';Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';Target=$target;Destination=$destination;Downloaded=$downloaded;Hash=$newHash;ExpectedOldHash=$oldHash;ParentId=$oldProcess.Id;ParentStart=$oldProcess.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+    $env:DIALOG_TEST=$usb
+    $src=[IO.File]::ReadAllText((Join-Path $RepositoryRoot 'assets/UpdateDialog.cs'))
+    $src=$src.Replace('Application.Run(ui);','DialogDriver.Attach(ui); Application.Run(ui);')+[IO.File]::ReadAllText((Join-Path $RepositoryRoot 'tools/UpdateDialog.Driver.cs'))
+    $script:PreparationUpdateDialogSource=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($src))
+    [IO.File]::Move($downloaded,(Join-Path $root 'input.exe'))
+    function Receive-PreparationUpdateFile {
+        param($Url,$Path,$ExpectedSize,$ProgressBar)
+        [IO.File]::Copy((Join-Path (Split-Path -Parent $root) 'input.exe'),$Path)
+    }
     $helper=Join-Path $stage 'updater.ps1'
     [IO.File]::WriteAllText($helper,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
-    $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru
+    $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru -RedirectStandardError (Join-Path $root stderr.txt)
+    [void]$helperProcess.Handle
     if(-not $helperProcess.WaitForExit(30000)){throw 'Independent helper did not exit (possible diagnostic dialog).'}
-    if($helperProcess.ExitCode -ne 0){throw ('Helper failed: '+$helperProcess.ExitCode)}
+    if($helperProcess.ExitCode -ne 0){throw ('Helper failed: '+$helperProcess.ExitCode+' '+([IO.File]::ReadAllText((Join-Path $root 'stderr.txt')) -replace '\s+',' '))}
     if(-not $oldProcess.HasExited){throw 'Parent was not awaited'}
     if((Get-FileHash -LiteralPath $destination).Hash -ne $newHash){throw 'Versioned executable hash mismatch'}
     if(Test-Path -LiteralPath $target){throw 'Old executable still exists'}
@@ -44,7 +54,7 @@ try {
     if([IO.File]::ReadAllText($settings) -ne 'keep'){throw 'Settings changed'}
     if([IO.File]::ReadAllText((Join-Path $usb 'started.txt')) -ne 'new'){throw 'Updated executable did not restart'}
     if(Test-Path -LiteralPath $stage){throw 'Private stage not cleaned'}
-    Write-Host 'Native independent helper passed: preparation guard, parent awaited, versioned installation, automatic launch, old executable removed, settings preserved, stage cleanup. Disk folder simulates USB.'
+    Write-Host 'Native independent helper passed: preparation guard, parent awaited, versioned installation, button launch, old executable removed, settings preserved, stage cleanup. Disk folder simulates USB.'
 } finally {
     foreach($process in @($helperProcess,$oldProcess,$busyProcess)){if($process -and -not $process.HasExited){$process.Kill();$process.WaitForExit()};if($process){$process.Dispose()}}
     if($orphanHandle){$orphanHandle.Dispose()}

@@ -63,3 +63,12 @@ Si le contrôle d’application de Windows bloque l’autotest du fichier télé
 Si un ancien updater lance la 2.7.6 sous un ancien nom officiel, la 2.7.6 vérifie son empreinte dans le manifeste signé de sa version, se relance sous le nom correct puis retire le fichier au nom précédent.
 
 La 2.7.7 affiche la nouvelle fenêtre de confirmation commune LDLC / Numerik’s. La version proposée vient du manifeste signé. Elle apparaît lors des recherches lancées depuis la 2.7.7.
+
+## Candidat 2.7.8
+La fenêtre est gérée par le processus de mise à jour dans un espace privé.
+Le téléchargement et les contrôles sont indépendants du rendu. Le bouton de lancement
+est disponible après vérification, suppression de l’ancien nom et au minimum cinq secondes.
+La copie de restauration privée est conservée jusqu’au choix final. Les raccourcis locaux,
+du bureau et du menu Démarrer qui ciblent exactement l’ancien chemin sont adaptés.
+Le premier passage depuis une version plus ancienne utilise son interface embarquée.
+Les tests natifs emploient des réponses de dépôt contrôlées et des processus Windows.
