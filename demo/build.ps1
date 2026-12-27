@@ -8,6 +8,6 @@ foreach($v in '2.7.8','2.7.7'){
         $extra=@('/define:STARTER','/resource:assets/update-brands.jpg,art','assets/UpdateDialog.cs')
     }
     $code | Set-Content -Encoding UTF8 Build.cs
-    & $csc /nologo /target:winexe /optimize+ /win32icon:logo-ldlc-com.ico /resource:assets/UI_Background.v2.png,home "/out:AllInApp-TEST-$v.exe" @extra Build.cs
-    if($LASTEXITCODE){throw 'Compilation failed'}
+    $result=& $csc /nologo /target:winexe /optimize+ /win32icon:logo-ldlc-com.ico /resource:assets/UI_Background.v2.png,home "/out:AllInApp-TEST-$v.exe" @extra Build.cs
+    if($LASTEXITCODE){throw ("Compilation failed "+($result -join " "))}
 }
