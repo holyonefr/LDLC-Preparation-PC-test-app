@@ -1,0 +1,24 @@
+name: All in App portable demo
+on:
+  push:
+    branches: [codex/demo-portable-278]
+permissions:
+  contents: write
+jobs:
+  demo:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          try {
+            ./demo/build.ps1
+            gh release create demo-portable-278 AllInApp-TEST-2.7.7.exe AllInApp-TEST-2.7.8.exe --prerelease --target $env:GITHUB_SHA --title "All in App TEST • 2.7.7 vers 2.7.8" --notes "Télécharger uniquement AllInApp-TEST-2.7.7.exe dans un dossier vide et le lancer. La 2.7.8 se télécharge au clic. Aucune préparation, aucun module. Garder les noms des fichiers."
+            if($LASTEXITCODE){throw 'Upload failed'}
+          } catch {
+            Write-Host "::error::$($_.Exception.Message)"
+            throw
+          }
