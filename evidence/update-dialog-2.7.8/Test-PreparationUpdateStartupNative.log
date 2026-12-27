@@ -1,0 +1,33 @@
+﻿later later
+Updater startup later passed (simulated GitHub responses; actual UI/files/processes).
+offline error Impossible de vérifier les mises à jour. Vérifiez la connexion.
+
+Updater startup offline passed (simulated GitHub responses; actual UI/files/processes).
+bad-signature error Manifeste invalide ou expiré. Mise à jour refusée.
+
+Updater startup bad-signature passed (simulated GitHub responses; actual UI/files/processes).
+wrong-edition error Manifeste invalide ou expiré. Mise à jour refusée.
+
+Updater startup wrong-edition passed (simulated GitHub responses; actual UI/files/processes).
+tamper now LDLC : version 9.0.0.0 disponible.
+error Fichier corrompu ou version incompatible. Installation annulée.
+
+Updater startup tamper passed (simulated GitHub responses; actual UI/files/processes).
+now now LDLC : version 9.0.0.0 disponible.
+launch 5196 ms Version 9.0.0.0 installée.
+
+Updater startup now passed (simulated GitHub responses; actual UI/files/processes).
+slow now LDLC : version 9.0.0.0 disponible.
+launch 7208 ms Version 9.0.0.0 installée.
+
+Updater startup slow passed (simulated GitHub responses; actual UI/files/processes).
+rollback now LDLC : version 9.0.0.0 disponible.
+launch 5196 ms Version 9.0.0.0 installée.
+error Lancement refusé par Windows. Vérifiez les autorisations.
+
+Updater startup rollback passed (simulated GitHub responses; actual UI/files/processes).
+migrate launch 5191 ms Version 9.0.0.0 installée.
+
+Updater startup migrate passed (simulated GitHub responses; actual UI/files/processes).
+9 Windows scenarios, simulated repository, real dialogs and processes.
+

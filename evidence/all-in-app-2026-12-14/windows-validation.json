@@ -3,12 +3,12 @@
     "BinaryIdentityVerified":  true,
     "Repository":  "holyonefr/LDLC-Preparation-PC-test-app",
     "Scope":  "Native Windows Server 2022 build and fixtures; no clean Windows 11 preparation or production dashboard writes",
-    "Commit":  "1ba2cc22c8f878d19f0effc8c506b4d03112efc4",
+    "Commit":  "56423511af804380bbc59599aabbefa3e8dfb0cb",
     "Files":  [
                   {
-                      "Sha256":  "3C74D176F21E00223A48A5758A92E467D4E036D5C4A5F2EDA64C4CA5DFACD212",
+                      "Sha256":  "55683F1420715D820B4FA6155DFE807C711C2385EFE128FB92E0172E3424AAE7",
                       "Name":  "LDLCPreparationPC.exe",
-                      "Version":  "2.7.7.0"
+                      "Version":  "2.7.8.0"
                   }
               ],
     "CandidateTests":  [
@@ -21,6 +21,7 @@
                            "Test-PreparationFinalSettings",
                            "Test-PreparationPublicExecutableNative",
                            "Test-PreparationUpdateBuild",
+                           "Test-PreparationUpdateCandidateNative",
                            "Test-PreparationUpdateHelperNative",
                            "Test-PreparationUpdateStartupNative",
                            "Test-PreparationUsbFilesystemsNative",
@@ -29,6 +30,6 @@
                            "Test-PreparationWuaCancellationNative",
                            "Test-PreparationWuaInstall"
                        ],
-    "NativeBuildRunId":  "52011196597",
+    "NativeBuildRunId":  "52077338178",
     "ReleaseRepository":  "holyonefr/All-in-App-Releases"
 }
