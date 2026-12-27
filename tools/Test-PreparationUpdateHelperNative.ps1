@@ -42,12 +42,16 @@ try {
         [IO.File]::Copy((Join-Path (Split-Path -Parent $root) 'input.exe'),$Path)
     }
     $helper=Join-Path $stage 'updater.ps1'
-    [IO.File]::WriteAllText($helper,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
+    [IO.File]::WriteAllText($helper,((Get-PreparationUpdateHelper).Replace('$errorText=$_.Exception.Message','[IO.File]::AppendAllText((Join-Path $env:DIALOG_TEST "debug.txt"),($_.Exception.Message+" "+$_.ScriptStackTrace))')),(New-Object Text.UTF8Encoding($true)))
     $helperProcess=Start-Process -FilePath (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"')) -PassThru -RedirectStandardError (Join-Path $root stderr.txt)
     [void]$helperProcess.Handle
     if(-not $helperProcess.WaitForExit(30000)){throw 'Independent helper did not exit (possible diagnostic dialog).'}
     if($helperProcess.ExitCode -ne 0){throw ('Helper failed: '+$helperProcess.ExitCode+' '+([IO.File]::ReadAllText((Join-Path $root 'stderr.txt')) -replace '\s+',' '))}
     if(-not $oldProcess.HasExited){throw 'Parent was not awaited'}
+    if(-not [IO.File]::Exists($destination)){
+        $debug=(Get-ChildItem -LiteralPath $usb -Filter '*.txt' | ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join ' '
+        throw ("Missing EXE. "+($debug -replace '\s+',' '))
+    }
     if((Get-FileHash -LiteralPath $destination).Hash -ne $newHash){throw 'Versioned executable hash mismatch'}
     if(Test-Path -LiteralPath $target){throw 'Old executable still exists'}
     if(@(Get-ChildItem -LiteralPath $usb -Filter '*.backup-*' -Force).Count){throw 'Visible backup created beside the target'}

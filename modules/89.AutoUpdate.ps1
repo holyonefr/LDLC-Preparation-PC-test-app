@@ -37,7 +37,16 @@ function Assert-PreparationUpdateExecutable {
     } else {
         # Reflection-only reads attributes without running foreign code or its
         # attribute constructors. It is intentionally the Windows Framework API.
-        $assembly = [Reflection.Assembly]::ReflectionOnlyLoad([IO.File]::ReadAllBytes($Path))
+        # .NET Framework refuses a second reflection-only load of the same
+        # assembly in one AppDomain. Reuse metadata only for identical bytes.
+        $bytes=[IO.File]::ReadAllBytes($Path)
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $digest=[Convert]::ToBase64String($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
+        if ($script:PreparationMetadataDigest -cne $digest) {
+            $script:PreparationMetadataAssembly=[Reflection.Assembly]::ReflectionOnlyLoad($bytes)
+            $script:PreparationMetadataDigest=$digest
+        }
+        $assembly=$script:PreparationMetadataAssembly
         $metadata = @{}
         foreach ($attribute in $assembly.GetCustomAttributesData()) {
             if ($attribute.AttributeType.FullName -eq 'System.Reflection.AssemblyMetadataAttribute') {
@@ -178,7 +187,7 @@ function Start-PreparationAutoUpdate {
         $target = Get-LDLCEntryPointPath
         $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
         # Querying GitHub itself is the Internet check: ICMP/captive portal probes
-        # would give misleading results. Offline/timeout never blocks preparation.
+        # would give misleading results. Offline users can continue with the current version.
         $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
         # GitHub's latest/download route selects only official non-prereleases.
         # It avoids unauthenticated API rate limits shared by technicians on one NAT.
