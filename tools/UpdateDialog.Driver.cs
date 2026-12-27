@@ -45,7 +45,7 @@ internal static class DialogDriver
                     if(ui.Percent!=100 || ui.Elapsed<5000 || (test=="slow" && watch.ElapsedMilliseconds<6000)) throw new Exception("Invalid completion");
                     if(!bar || !ui.Status.EndsWith(" installée.")) throw new Exception("Completion missing");
                     Capture(ui,"complete",folder);
-                    File.AppendAllText(log,"launch "+ui.Elapsed+" ms "+ui.Status+"\r\n"); timer.Stop(); launch.PerformClick();
+                    File.AppendAllText(log,"launch "+ui.Elapsed+" ms "+ui.Status+"\r\n"); if(test!="rollback") timer.Stop(); launch.PerformClick();
                 }
             } catch(Exception ex) {
                 File.WriteAllText(Path.Combine(folder,"failure.txt"),ex.ToString()); Environment.Exit(19);

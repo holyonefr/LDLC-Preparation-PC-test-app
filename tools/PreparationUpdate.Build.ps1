@@ -46,7 +46,7 @@ function Add-PreparationUpdateIdentity {
     $Content = $Content.Replace('$script:PreparationUpdateIdentity = $null', ('$script:PreparationUpdateIdentity = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $base64 + ''')) | ConvertFrom-Json'))
     foreach ($asset in @{
         PreparationUpdateDialogSource = 'UpdateDialog.cs'
-        PreparationUpdateDialogBrands = 'update-brands.png'
+        PreparationUpdateDialogBrands = 'update-brands.jpg'
     }.GetEnumerator()) {
         $marker = '$script:' + $asset.Key + ' = $null'
         if ($Content.Contains($marker)) {

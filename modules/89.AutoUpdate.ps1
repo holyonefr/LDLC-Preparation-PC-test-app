@@ -160,7 +160,7 @@ function Get-PreparationDialogAssets {
     } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/UpdateDialog.cs'))) }
     $art = if ($script:PreparationUpdateDialogBrands) {
         $script:PreparationUpdateDialogBrands
-    } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.png'))) }
+    } else { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../assets/update-brands.jpg'))) }
     return @{Source=$source;Art=$art}
 }
 
