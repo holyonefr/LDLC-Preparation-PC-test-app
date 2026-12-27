@@ -1,10 +1,10 @@
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-foreach($v in '2.7.8','2.7.7'){
+foreach($v in '2.7.10','2.7.9'){
     $code=[IO.File]::ReadAllText("$PWD/demo/Demo.cs").Replace('VERSION',"$v.0")
     $extra=@()
-    if($v -eq '2.7.7'){
-        $code=$code.Replace('EXPECTED_HASH',(Get-FileHash AllInApp-TEST-2.7.8.exe).Hash)
+    if($v -eq '2.7.9'){
+        $code=$code.Replace('EXPECTED_HASH',(Get-FileHash AllInApp-TEST-2.7.10.exe).Hash)
         $extra=@('/define:STARTER','/resource:assets\update-brands.jpg,art','assets\UpdateDialog.cs')
     }
     $code | Set-Content -Encoding UTF8 Build.cs

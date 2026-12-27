@@ -139,6 +139,7 @@ public sealed class AllInAppUpdateDialog : Form
         FormClosing+=delegate(object sender,FormClosingEventArgs e) {
             if(!closing && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; if(close.Enabled) Choose("close"); }
         };
+        Shown+=delegate { Arrange(); Refresh(); };
         Resize+=delegate { Arrange(); };
         frame.Tick+=delegate { Tick(); };
         Arrange();
@@ -164,19 +165,24 @@ public sealed class AllInAppUpdateDialog : Form
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered=true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered=false; Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { hovered=false; base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnPaintBackground(PaintEventArgs e) {
-            var owner=Parent as AllInAppUpdateDialog;
-            if(owner==null || owner.scale<=0) { base.OnPaintBackground(e); return; }
-            var g=e.Graphics;
-            var saved=g.Save();
-            g.TranslateTransform(-Left,-Top);
-            owner.OnPaintBackground(new PaintEventArgs(g,Bounds));
-            g.Restore(saved);
-        }
+        // A themed Button can skip OnPaintBackground on its first WM_PAINT.
+        // Paint a complete opaque frame, even when the previous buffer is black.
+        protected override void OnPaintBackground(PaintEventArgs e) {}
         protected override void OnPaint(PaintEventArgs e) {
-            var saved=e.Graphics.Save();
-            Render(e.Graphics,Enabled && (hovered || (TabStop && Focused && ShowFocusCues)));
-            e.Graphics.Restore(saved);
+            var owner=Parent as AllInAppUpdateDialog;
+            if(Width<1 || Height<1) return;
+            using(var pixels=new Bitmap(Width,Height))
+            using(var g=Graphics.FromImage(pixels)) {
+                g.Clear(BackColor);
+                if(owner!=null && owner.scale>0 && Render!=null) {
+                    var saved=g.Save();
+                    g.TranslateTransform(-Left,-Top);
+                    owner.OnPaintBackground(new PaintEventArgs(g,Bounds));
+                    g.Restore(saved);
+                    Render(g,Enabled && (hovered || (TabStop && Focused && ShowFocusCues)));
+                }
+                e.Graphics.DrawImageUnscaled(pixels,0,0);
+            }
         }
     }
     Button Make(string name,string title,EventHandler click) {

@@ -17,7 +17,7 @@ jobs:
           try {
             ./demo/hover.ps1
             ./demo/build.ps1
-            gh release create demo-icones-278 AllInApp-TEST-2.7.7.exe AllInApp-TEST-2.7.8.exe --prerelease --target $env:GITHUB_SHA --title "All in App TEST - icones" --notes "Test LDLC - lancer uniquement la 2.7.7 dans un dossier vide."
+            gh release create demo-premier-affichage-279 AllInApp-TEST-2.7.9.exe AllInApp-TEST-2.7.10.exe --prerelease --target $env:GITHUB_SHA --title "All in App TEST - icones" --notes "Test LDLC - lancer uniquement la 2.7.9 dans un dossier vide."
             if($LASTEXITCODE){throw 'Upload failed'}
             ./demo/test.ps1
           } catch {

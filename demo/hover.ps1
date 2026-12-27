@@ -3,7 +3,7 @@ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type -Path "$PWD/assets/UpdateDialog.cs" -ReferencedAssemblies System.Drawing,System.Windows.Forms
 Add-Type 'using System; using System.Runtime.InteropServices; public class WindowSize { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags); }'
 $ctor=[AllInAppUpdateDialog].GetConstructors([Reflection.BindingFlags]'NonPublic,Instance')[0]
-$view=$ctor.Invoke([object[]]@('LDLC TEST','2.7.7.0','2.7.8.0',[IO.File]::ReadAllBytes("$PWD/assets/update-brands.jpg")))
+$view=$ctor.Invoke([object[]]@('LDLC TEST','2.7.9.0','2.7.10.0',[IO.File]::ReadAllBytes("$PWD/assets/update-brands.jpg")))
 $panel=New-Object Windows.Forms.Panel
 $panel.Size=[Drawing.Size]::new(2560,1440)
 $view.TopLevel=$false
@@ -21,7 +21,19 @@ function Capture($name){
     $bmp.Dispose()
     return (Get-FileHash "$dir/$name.png").Hash
 }
-$initial=Capture 'initial'
+# Exercise WM_PAINT without a separate background pass, before any hover.
+foreach($id in 'MinimizeWindow','MaximizeWindow','CloseWindow','UpdateNow','UpdateLater'){
+    $btn=$view.Controls[$id]
+    $img=[Drawing.Bitmap]::new($btn.Width,$btn.Height)
+    $g=[Drawing.Graphics]::FromImage($img)
+    $g.Clear([Drawing.Color]::Black)
+    $argsPaint=[Windows.Forms.PaintEventArgs]::new($g,$btn.ClientRectangle)
+    $btn.GetType().GetMethod('OnPaint',[Reflection.BindingFlags]'NonPublic,Instance').Invoke($btn,@($argsPaint))
+    if($img.GetPixel(0,0).B -lt 15){throw "Black background on first paint $id"}
+    $img.Save("$dir/first-$id.png",[Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose();$img.Dispose()
+}
+$initial=Capture 'initial' 
 foreach($name in 'MinimizeWindow','MaximizeWindow','CloseWindow'){
     $b=$view.Controls[$name]
     foreach($event in 'OnMouseEnter','OnMouseLeave'){

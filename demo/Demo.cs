@@ -10,7 +10,7 @@ using System.Reflection;
 [assembly:AssemblyFileVersion("VERSION")]
 [assembly:AssemblyProduct("All in App TEST uniquement")]
 class Demo {
-    const string Current="VERSION", Old="AllInApp-TEST-2.7.7.exe", Next="AllInApp-TEST-2.7.8.exe";
+    const string Current="VERSION", Old="AllInApp-TEST-2.7.9.exe", Next="AllInApp-TEST-2.7.10.exe";
     static string folder=AppDomain.CurrentDomain.BaseDirectory;
     static string destination=Path.Combine(folder,Next);
     static byte[] Resource(string name){
@@ -22,7 +22,7 @@ class Demo {
             return BitConverter.ToString(h.ComputeHash(f)).Replace("-","");
     }
     static void Check(string path){
-        if(Hash(path)!="EXPECTED_HASH" || FileVersionInfo.GetVersionInfo(path).FileVersion!="2.7.8.0")
+        if(Hash(path)!="EXPECTED_HASH" || FileVersionInfo.GetVersionInfo(path).FileVersion!="2.7.10.0")
             throw new Exception("Le fichier reçu ne correspond pas au programme de test.");
     }
     static void Home(){
@@ -48,17 +48,17 @@ class Demo {
     }
 #if STARTER
     static bool Offer(){
-        var ui=AllInAppUpdateDialog.Open("LDLC TEST",Current,"2.7.8.0",Resource("art"));
+        var ui=AllInAppUpdateDialog.Open("LDLC TEST",Current,"2.7.10.0",Resource("art"));
         try{
             while(true){
                 if(ui.WaitChoice()!="install") return true;
                 string tmp=destination+"."+Guid.NewGuid().ToString("N")+".part";
                 bool created=false;
                 try{
-                    if(File.Exists(destination))throw new Exception("La 2.7.8 existe déjà. Utilisez un dossier vide pour ce test.");
+                    if(File.Exists(destination))throw new Exception("La 2.7.10 existe déjà. Utilisez un dossier vide pour ce test.");
                     ui.Report("Téléchargement de la mise à jour…",3);
                     ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-                    var req=(HttpWebRequest)WebRequest.Create("https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-icones-278/"+Next);
+                    var req=(HttpWebRequest)WebRequest.Create("https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-premier-affichage-279/"+Next);
                     req.UserAgent="AllInApp-Test";req.Timeout=15000;req.ReadWriteTimeout=15000;
                     using(var response=req.GetResponse())
                     using(var input=response.GetResponseStream())
@@ -101,7 +101,7 @@ class Demo {
             if(args.Length==3 && args[2]=="clean" && int.TryParse(args[0],out id)){
                 try{using(var parent=Process.GetProcessById(id))parent.WaitForExit(10000);}catch(ArgumentException){}
                 string old=Path.Combine(folder,Old);
-                if(File.Exists(old) && Hash(old)==args[1] && FileVersionInfo.GetVersionInfo(old).ProductName=="All in App TEST uniquement" && FileVersionInfo.GetVersionInfo(old).FileVersion=="2.7.7.0")File.Delete(old);
+                if(File.Exists(old) && Hash(old)==args[1] && FileVersionInfo.GetVersionInfo(old).ProductName=="All in App TEST uniquement" && FileVersionInfo.GetVersionInfo(old).FileVersion=="2.7.9.0")File.Delete(old);
             }
 #endif
             Home();

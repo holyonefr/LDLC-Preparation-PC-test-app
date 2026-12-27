@@ -24,20 +24,20 @@ function Press($window,$button){
     throw "Timeout $window / $button"
 }
 Set-Location $env:RUNNER_TEMP
-$old='AllInApp-TEST-2.7.7.exe'
-$new='AllInApp-TEST-2.7.8.exe'
-$base='https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-icones-278/'
+$old='AllInApp-TEST-2.7.9.exe'
+$new='AllInApp-TEST-2.7.10.exe'
+$base='https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-premier-affichage-279/'
 (New-Object Net.WebClient).DownloadFile($base+$old,"$PWD\$old")
 $dialog='Mise à jour All in App'
 $p=Start-Process ".\$old" -PassThru
 Press $dialog 'Plus tard'
-Press 'All in App TEST 2.7.7.0' 'Quitter'
+Press 'All in App TEST 2.7.9.0' 'Quitter'
 if(-not $p.WaitForExit(5000) -or (Test-Path $new)){throw 'Defer failed'}
 $p=Start-Process ".\$old" -PassThru
 Press $dialog 'Mettre à jour maintenant'
 $watch=[Diagnostics.Stopwatch]::StartNew()
 Press $dialog 'Lancer le All in App'
 if($watch.ElapsedMilliseconds -lt 4900){throw 'Progress too fast'}
-Press 'All in App TEST 2.7.8.0' 'Quitter'
-if((Test-Path $old) -or (Get-Item $new).VersionInfo.FileVersion -ne '2.7.8.0'){throw 'Invalid result'}
+Press 'All in App TEST 2.7.10.0' 'Quitter'
+if((Test-Path $old) -or (Get-Item $new).VersionInfo.FileVersion -ne '2.7.10.0'){throw 'Invalid result'}
 Write-Host "::notice::Both public programs passed. Launch at $($watch.ElapsedMilliseconds) ms"
