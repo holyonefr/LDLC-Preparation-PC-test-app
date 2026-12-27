@@ -180,67 +180,68 @@ function Start-PreparationAutoUpdate {
     $identity = $script:PreparationUpdateIdentity
     if (-not $identity -or -not $identity.PublicKeyXml -or -not (Test-LDLCRunningAsExecutable)) { return $false }
     while ($true) {
-    $stage = $null; $current=$null; $problem="Impossible de vérifier les mises à jour. Vérifiez la connexion."
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        if (Test-PreparationExecutionBusy) { Write-Info 'Preparation active : aucune mise a jour proposee.'; return $false }
-        $target = Get-LDLCEntryPointPath
-        $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
-        # Querying GitHub itself is the Internet check: ICMP/captive portal probes
-        # would give misleading results. Offline users can continue with the current version.
-        $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
-        # GitHub's latest/download route selects only official non-prereleases.
-        # It avoids unauthenticated API rate limits shared by technicians on one NAT.
-        $name='update-'+$identity.Edition+'.json'
-        $envelope=Get-PreparationUpdateEnvelope -Url ('https://github.com/'+$releaseRepository+'/releases/latest/download/'+$name)
-        $fileName = [IO.Path]::GetFileName($target)
-        $currentName = Get-PreparationVersionedExecutableName $identity.Edition $current
-        # Older updaters may install this exact release under its former official name.
-        $oldNamePattern = '^AllInApp-' + [regex]::Escape($identity.Edition) + '-([0-9]+\.[0-9]+\.[0-9]+)\.exe$'
-        $renamedByLegacyUpdater = $fileName -match $oldNamePattern -and [version]$Matches[1] -lt [version]$current.ToString(3)
-        $problem='Manifeste invalide ou expiré. Mise à jour refusée.'
-        $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current -IncludeCurrent:$renamedByLegacyUpdater
-        if (-not $manifest) { return $false }
-        $migration = [version]$manifest.Version -eq $current
-        $expectedOldHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
-        if ($migration -and $expectedOldHash -ine $manifest.Sha256) { return $false }
-        $destinationName = if ($migration) { $currentName } else { Get-PreparationVersionedExecutableName $identity.Edition ([version]$manifest.Version) }
-        $destination = Join-Path (Split-Path -Parent $target) $destinationName
-        $problem="Impossible de démarrer la mise à jour. Vérifiez les autorisations Windows."
-        $stage = New-PreparationPrivateWorkspace -Prefix AllInAppUpdate
-        $job = @{
-            Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version
-            Current=$current.ToString(); Url=$manifest.Url; Size=$manifest.Size; Migration=$migration
-            Target=$target; Destination=$destination; Downloaded=(Join-Path $stage 'candidate.exe')
-            Hash=$manifest.Sha256; ExpectedOldHash=$expectedOldHash; ParentId=$PID
-            ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
-        }
-        $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
-        $helperPath = Join-Path $stage 'updater.ps1'
-        [IO.File]::WriteAllText($helperPath,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
-        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $child=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -PassThru -ErrorAction Stop
-        [void]$child.Handle
+        $stage = $null; $current=$null; $problem="Impossible de vérifier les mises à jour. Vérifiez la connexion."
         try {
-            # The interactive app keeps its mutex until the helper has a trusted download.
-            $signal=Join-Path $stage 'release-parent'
-            while (-not $child.WaitForExit(80)) {
-                if ([IO.File]::Exists($signal)) { $stage=$null; return $true }
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            if (Test-PreparationExecutionBusy) { Write-Info 'Preparation active : aucune mise a jour proposee.'; return $false }
+            $target = Get-LDLCEntryPointPath
+            $current = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion
+            # Querying GitHub itself is the Internet check: ICMP/captive portal probes
+            # would give misleading results. Offline users can continue with the current version.
+            $releaseRepository = if ($identity.ReleaseRepository) { $identity.ReleaseRepository } else { $identity.Repository }
+            # GitHub's latest/download route selects only official non-prereleases.
+            # It avoids unauthenticated API rate limits shared by technicians on one NAT.
+            $name='update-'+$identity.Edition+'.json'
+            $envelope=Get-PreparationUpdateEnvelope -Url ('https://github.com/'+$releaseRepository+'/releases/latest/download/'+$name)
+            $fileName = [IO.Path]::GetFileName($target)
+            $currentName = Get-PreparationVersionedExecutableName $identity.Edition $current
+            # Older updaters may install this exact release under its former official name.
+            $oldNamePattern = '^AllInApp-' + [regex]::Escape($identity.Edition) + '-([0-9]+\.[0-9]+\.[0-9]+)\.exe$'
+            $renamedByLegacyUpdater = $fileName -match $oldNamePattern -and [version]$Matches[1] -lt [version]$current.ToString(3)
+            $problem='Manifeste invalide ou expiré. Mise à jour refusée.'
+            $manifest = Read-PreparationSignedUpdate -Envelope $envelope -Identity $identity -CurrentVersion $current -IncludeCurrent:$renamedByLegacyUpdater
+            if (-not $manifest) { return $false }
+            $migration = [version]$manifest.Version -eq $current
+            $expectedOldHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            if ($migration -and $expectedOldHash -ine $manifest.Sha256) { return $false }
+            $destinationName = if ($migration) { $currentName } else { Get-PreparationVersionedExecutableName $identity.Edition ([version]$manifest.Version) }
+            $destination = Join-Path (Split-Path -Parent $target) $destinationName
+            $problem="Impossible de démarrer la mise à jour. Vérifiez les autorisations Windows."
+            $stage = New-PreparationPrivateWorkspace -Prefix AllInAppUpdate
+            $job = @{
+                Edition=$identity.Edition; Repository=$identity.Repository; Version=$manifest.Version
+                Current=$current.ToString(); Url=$manifest.Url; Size=$manifest.Size; Migration=$migration
+                Target=$target; Destination=$destination; Downloaded=(Join-Path $stage 'candidate.exe')
+                Hash=$manifest.Sha256; ExpectedOldHash=$expectedOldHash; ParentId=$PID
+                ParentStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
             }
-            if ($child.ExitCode -ne 0) { throw $problem }
-            return $false
-        } finally { $child.Dispose() }
-    } catch {
-        Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
-        if (-not $current) { return $false }
-        $errorView=Open-PreparationDialog (Get-PreparationDialogAssets) $identity.Edition $current.ToString() ''
-        try {
-            $errorView.Fail($problem,$true)
-            if ($errorView.WaitChoice() -ne 'install') { return $false }
-        } finally { $errorView.Shutdown() }
-    } finally {
-        if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
-    }
+            $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+            $helperPath = Join-Path $stage 'updater.ps1'
+            [IO.File]::WriteAllText($helperPath,(Get-PreparationUpdateHelper),(New-Object Text.UTF8Encoding($true)))
+            $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $child=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$helperPath+'"')) -WindowStyle Hidden -PassThru -ErrorAction Stop
+            [void]$child.Handle
+            try {
+                # The interactive app keeps its mutex until the helper has a trusted download.
+                $signal=Join-Path $stage 'release-parent'
+                while (-not $child.WaitForExit(80)) {
+                    if ([IO.File]::Exists($signal)) { $stage=$null; return $true }
+                }
+                if ($child.ExitCode -ne 0) { throw $problem }
+                return $false
+            } finally { $child.Dispose() }
+        } catch {
+            Write-Info ('Mise a jour non effectuee : ' + $_.Exception.Message)
+            if (-not $current) { return $false }
+            try { $errorView=Open-PreparationDialog (Get-PreparationDialogAssets) $identity.Edition $current.ToString() '' }
+            catch { Write-Info $_.Exception.Message; return $false }
+            try {
+                $errorView.Fail($problem,$true)
+                if ($errorView.WaitChoice() -ne 'install') { return $false }
+            } finally { $errorView.Shutdown() }
+        } finally {
+            if ($stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -256,7 +257,7 @@ function Update-PreparationLinks {
         $deep=$folder -ne (Split-Path -Parent $Job.Target)
         foreach ($file in (Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -Recurse:$deep -ErrorAction SilentlyContinue)) {
             if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            $link=$shell.CreateShortcut($file.FullName)
+            try { $link=$shell.CreateShortcut($file.FullName) } catch { continue }
             if ($link.TargetPath -ine $Job.Target) { continue }
             $Saved[$file.FullName]=[IO.File]::ReadAllBytes($file.FullName)
             $link.TargetPath=$Job.Destination
@@ -374,6 +375,9 @@ try {
             break
         } catch {
             $errorText=$_.Exception.Message
+            if ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) {
+                $problem="Accès refusé. Vérifiez les droits sur le dossier de l’application."
+            }
             try {
                 $script:UpdateSurface=$null
                 if ($removed) { Set-PreparationUpdateFile $recovery $job.Target $job.ExpectedOldHash }

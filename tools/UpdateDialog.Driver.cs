@@ -25,6 +25,7 @@ internal static class DialogDriver
                 if(now.Visible && !clicked) {
                     if(!ui.ClientRectangle.Contains(now.Bounds) || !ui.ClientRectangle.Contains(later.Bounds)) throw new Exception("Buttons outside form");
                     if(!ui.Status.EndsWith(" disponible.")) throw new Exception("No availability text");
+                    Capture(ui,"offer",folder);
                     if(test=="now") {
                         var saved=ui.Size;
                         foreach(int dpi in new[]{96,120,144,168,192}) {
@@ -38,7 +39,7 @@ internal static class DialogDriver
                     if(test=="later") { timer.Stop(); File.AppendAllText(log,"later"); later.PerformClick(); return; }
                     watch.Start(); File.AppendAllText(log,"now "+ui.Status+"\r\n"); now.PerformClick(); return;
                 }
-                if(!bar && ui.Percent>1 && ui.Percent<100) { Capture(ui,"progress",folder); bar=true; }
+                if(!bar && ui.Percent>28 && ui.Percent<100) { Capture(ui,"progress",folder); bar=true; }
                 if(ui.Percent>=100 && ui.Elapsed<5000) throw new Exception("Early completion");
                 if(launch.Visible && launch.Enabled) {
                     if(File.Exists(Path.Combine(folder,"started.txt"))) throw new Exception("Unrequested launch");

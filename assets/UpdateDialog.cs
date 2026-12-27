@@ -71,12 +71,14 @@ public sealed class AllInAppUpdateDialog : Form
             failed=true; status=message;
             update.Text="Réessayer"; later.Text=canReturn ? "Version actuelle" : "Fermer";
             update.Visible=later.Visible=true; launch.Visible=false;
+            update.Visible=canReturn;
+            if(!canReturn) later.Bounds=Box(368.5f,355.5f,263,69);
             close.Enabled=update.Enabled=later.Enabled=true;
-            AcceptButton=update; update.Focus(); Invalidate();
+            AcceptButton=canReturn?update:later; (canReturn?update:later).Focus(); Invalidate();
         });
     }
     void Choose(string action) {
-        if(running || closing) return;
+        if(running || closing || !close.Enabled) return;
         choice=action;
         if(action=="install") {
             running=true; failed=verified=false;
@@ -160,6 +162,7 @@ public sealed class AllInAppUpdateDialog : Form
         b.Click+=click;
         b.Render=delegate(Graphics g,bool hot) {
             g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.ScaleTransform(scale,scale);
             float w=b.Width/scale,h=b.Height/scale;
             if(name.EndsWith("Window")) {
@@ -224,6 +227,11 @@ public sealed class AllInAppUpdateDialog : Form
             using(var font=new Font("Segoe UI",size,style,GraphicsUnit.Pixel)) g.DrawString(text,font,brush,r,format);
         }
     }
+    static void Glow(Graphics g,RectangleF rect,float radius) {
+        using(var path=Round(rect,radius))
+        for(int i=14;i>0;i-=2)
+            using(var pen=new Pen(Color.FromArgb(4+(14-i)/2,4,185,242),i*2)) g.DrawPath(pen,path);
+    }
     void DrawDownload(Graphics g) {
         var saved=g.Save();
         g.TranslateTransform(500,212.25f); g.ScaleTransform(.6615f,.6615f);
@@ -260,15 +268,20 @@ public sealed class AllInAppUpdateDialog : Form
         using(var p=new Pen(Rgb(0x245598),1.6f)) g.DrawLine(p,left,top+59,1000-left,top+59);
         using(var font=new Font("Segoe UI",25.5f,GraphicsUnit.Pixel)) g.DrawString(Text,font,Brushes.White,28,top+12);
         var tag="Version installée : "+installed;
-        var badge=new RectangleF(24,70,Math.Max(183,tag.Length*7.3f+20),30);
+        var badge=new RectangleF(24,70,Math.Max(178,tag.Length*6.3f+20),30);
         using(var path=Round(badge,6.5f))
         using(var b=new SolidBrush(Color.FromArgb(176,5,25,56)))
         using(var p=new Pen(Rgb(0x5289b4))) { g.FillPath(b,path); g.DrawPath(p,path); }
         Write(g,tag,badge,13.5f,Rgb(0xd4efff),true);
         DrawDownload(g);
         Write(g,status,new RectangleF(105,274.5f,790,50.5f),failed?23:33.8f,Color.White,true);
+        if(!running && launch!=null) {
+            var button=launch.Visible?new RectangleF(342,355.2f,316,70):new RectangleF(128,355.5f,460,69);
+            Glow(g,button,13);
+        }
         if(running) {
             var r=new RectangleF(129.56f,364.35f,740.88f,52.8f);
+            Glow(g,r,11.5f);
             using(var path=Round(r,11.5f))
             using(var b=new SolidBrush(Rgb(0x10254c)))
             using(var p=new Pen(Rgb(0x19cfff),1.8f)) {
