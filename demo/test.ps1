@@ -26,7 +26,7 @@ function Press($window,$button){
 Set-Location $env:RUNNER_TEMP
 $old='AllInApp-TEST-2.7.7.exe'
 $new='AllInApp-TEST-2.7.8.exe'
-$base='https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-portable-278/'
+$base='https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-icones-278/'
 (New-Object Net.WebClient).DownloadFile($base+$old,"$PWD\$old")
 $dialog='Mise à jour All in App'
 $p=Start-Process ".\$old" -PassThru

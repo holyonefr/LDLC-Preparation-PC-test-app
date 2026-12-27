@@ -58,7 +58,7 @@ class Demo {
                     if(File.Exists(destination))throw new Exception("La 2.7.8 existe déjà. Utilisez un dossier vide pour ce test.");
                     ui.Report("Téléchargement de la mise à jour…",3);
                     ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-                    var req=(HttpWebRequest)WebRequest.Create("https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-portable-278/"+Next);
+                    var req=(HttpWebRequest)WebRequest.Create("https://github.com/holyonefr/LDLC-Preparation-PC-test-app/releases/download/demo-icones-278/"+Next);
                     req.UserAgent="AllInApp-Test";req.Timeout=15000;req.ReadWriteTimeout=15000;
                     using(var response=req.GetResponse())
                     using(var input=response.GetResponseStream())

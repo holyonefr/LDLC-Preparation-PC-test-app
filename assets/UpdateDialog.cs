@@ -154,22 +154,50 @@ public sealed class AllInAppUpdateDialog : Form
     }
     sealed class SurfaceButton : Button {
         public Action<Graphics,bool> Render;
-        public SurfaceButton() { SetStyle(ControlStyles.SupportsTransparentBackColor|ControlStyles.UserPaint,true); BackColor=Color.Transparent; }
-        protected override void OnPaint(PaintEventArgs e) { Render(e.Graphics,ClientRectangle.Contains(PointToClient(Cursor.Position)) || (Focused && ShowFocusCues)); }
+        bool hovered;
+        public SurfaceButton() {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            UseVisualStyleBackColor=false;
+            BackColor=Rgb(0x071633);
+        }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered=true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered=false; Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { hovered=false; base.OnEnabledChanged(e); Invalidate(); }
+        protected override void OnPaintBackground(PaintEventArgs e) {
+            var owner=Parent as AllInAppUpdateDialog;
+            if(owner==null || owner.scale<=0) { base.OnPaintBackground(e); return; }
+            var g=e.Graphics;
+            var saved=g.Save();
+            g.TranslateTransform(-Left,-Top);
+            owner.OnPaintBackground(new PaintEventArgs(g,Bounds));
+            g.Restore(saved);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            var saved=e.Graphics.Save();
+            Render(e.Graphics,Enabled && (hovered || (TabStop && Focused && ShowFocusCues)));
+            e.Graphics.Restore(saved);
+        }
     }
     Button Make(string name,string title,EventHandler click) {
         var b=new SurfaceButton {Name=name,Text=title,ForeColor=Color.White};
         b.Click+=click;
+        b.TabStop=!name.EndsWith("Window");
         b.Render=delegate(Graphics g,bool hot) {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.ScaleTransform(scale,scale);
             float w=b.Width/scale,h=b.Height/scale;
             if(name.EndsWith("Window")) {
-                if(hot) using(var hover=new SolidBrush(Color.FromArgb(50,60,182,251))) g.FillRectangle(hover,0,0,w,h);
+                if(hot) using(var hover=new SolidBrush(b==close ? Rgb(0xc63249) : Rgb(0x183961)))
+                using(var shape=Round(new RectangleF(2,2,w-4,h-4),7)) g.FillPath(hover,shape);
                 g.TranslateTransform(w/2,h/2);
                 using(var p=new Pen(Color.White,2.7f)) {
                     if(b==minimize) g.DrawLine(p,-9,0,9,0);
+                    else if(b==maximize && WindowState==FormWindowState.Maximized) {
+                        g.DrawRectangle(p,-9,-5,14,14);
+                        g.DrawLines(p,new[]{new Point(-5,-8),new Point(-5,-9),new Point(9,-9),new Point(9,5),new Point(8,5)});
+                    }
                     else if(b==maximize) g.DrawRectangle(p,-8,-8,16,16);
                     else { g.DrawLine(p,-8,-8,8,8); g.DrawLine(p,8,-8,-8,8); }
                 }
@@ -260,7 +288,7 @@ public sealed class AllInAppUpdateDialog : Form
         var g=e.Graphics; var save=g.Save();
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        g.Clear(BackColor); g.DrawImage(artwork,Box(0,0,1000,500));
+        using(var bg=new SolidBrush(BackColor)) g.FillRectangle(bg,ClientRectangle); g.DrawImage(artwork,Box(0,0,1000,500));
         g.TranslateTransform(dx,dy); g.ScaleTransform(scale,scale);
         float top=-dy/scale,left=-dx/scale;
         var header=new RectangleF(left,top,Width/scale,60);
