@@ -111,11 +111,16 @@ public sealed class AllInAppUpdateDialog : Form
         int h=Math.Max(1,(int)(500*s));
         return new Size(h*2,h);
     }
+    public static string DisplayVersion(string value) {
+        Version parsed;
+        return Version.TryParse(value, out parsed) && parsed.Revision == 0 ? parsed.ToString(3) : value;
+    }
+
     AllInAppUpdateDialog(string edition,string current,string version,byte[] image) {
         using(var stream=new MemoryStream(image))
         using(var source=Image.FromStream(stream)) artwork=new Bitmap(source);
         Name="AllInAppUpdateDialog"; Text="Mise à jour All in App";
-        original=installed=current; target=version;
+        original=installed=DisplayVersion(current); target=DisplayVersion(version);
         status=(edition=="NUMERIKS" ? "Numerik's" : edition)+" : version "+target+" disponible.";
         FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None;
         BackColor=Color.FromArgb(4,20,45); DoubleBuffered=true;

@@ -28,6 +28,8 @@ jobs:
               ./tools/Build-LDLCPreparationPCAddonExe.ps1
             }
             $release=(Get-Content sync/core-version.json -Raw | ConvertFrom-Json).ToolVersion
+            Add-Type -TypeDefinition (Get-Content assets/UpdateDialog.cs -Encoding UTF8 -Raw) -ReferencedAssemblies System.Windows.Forms,System.Drawing
+            if([AllInAppUpdateDialog]::DisplayVersion("$release.0") -ne $release -or [AllInAppUpdateDialog]::DisplayVersion("$release.1") -ne "$release.1"){throw 'Dialog version mismatch'}
             foreach($file in Get-ChildItem dist/*.exe){
               if($file.VersionInfo.FileVersion -ne "$release.0"){throw "Wrong EXE version: $file"}
             }
