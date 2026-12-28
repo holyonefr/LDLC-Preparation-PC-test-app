@@ -358,8 +358,11 @@ function Resolve-LDLCLibreOfficeOfficialSources {
 
 function Resolve-LDLCNvidiaAppOfficialSources {
     $pageUrl = 'https://www.nvidia.com/en-us/software/nvidia-app/'
-    $response = Invoke-WebRequest -Uri $pageUrl -UseBasicParsing -TimeoutSec 60
-    $matches = [regex]::Matches($response.Content, 'https://[^"''<> ]*download\.nvidia\.com/[^"''<> ]*NVIDIA_app_v[^"''<> ]*\.exe', 'IgnoreCase')
+    $response = Invoke-LDLCGpuRequest 'Catalogue NVIDIA App' {
+        Invoke-WebRequest -Uri $pageUrl -Headers @{'Cache-Control'='no-cache'} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+    }
+    $html=[Net.WebUtility]::HtmlDecode([string]$response.Content).Replace('\/','/')
+    $matches = [regex]::Matches($html, 'https://(?:[a-z0-9-]+\.)*download\.nvidia\.com/[^"''<>\s?]*NVIDIA_app_v\d+(?:\.\d+){1,3}\.exe(?:\?[^"''<>\s]*)?', 'IgnoreCase')
     if ($matches.Count -eq 0) {
         throw 'Lien NVIDIA App introuvable sur la page officielle.'
     }
@@ -478,6 +481,7 @@ function Get-LDLCOfficialInstallerSources {
         }
     }
     catch {
+        if($Installer.Resolver -in @("NvidiaDriver","NvidiaApp") -and (Test-LDLCStopRequestError $_)){throw}
         Write-Info "Resolution de la source $provider impossible : $($_.Exception.Message)"
     }
 
@@ -1440,6 +1444,11 @@ function Invoke-LDLCOfficialInstaller {
             if ($DownloadAction) {
                 & $DownloadAction $source.Url $incomingPath
             }
+            elseif($Installer.ContainsKey('GpuProgress')){
+                Invoke-LDLCGpuRequest $Label -PartialPath $incomingPath -Action {
+                    Receive-LDLCGpuFile -Uri $source.Url -OutFile $incomingPath -TimeoutSec $downloadTimeout -Label $Label -ProgressPercent $Installer.GpuProgress
+                }
+            }
             else {
                 Invoke-LDLCWebDownload -Url $source.Url -Destination $incomingPath -TimeoutSeconds $downloadTimeout -RetryCount 2 | Out-Null
             }
@@ -1470,6 +1479,7 @@ function Invoke-LDLCOfficialInstaller {
             Write-Info "[INSTALL] $Label non confirme via $($attempt.Method) : $($attempt.Reason)"
         }
         catch {
+            if($Installer.ContainsKey("GpuProgress") -and (Test-LDLCStopRequestError $_)){throw}
             $reason = $_.Exception.Message
             [void]$reasons.Add("telechargement $($source.Provider) : $reason")
             Write-Info "[INSTALL] Telechargement officiel indisponible pour $Label : $reason"
@@ -1485,6 +1495,7 @@ function Invoke-LDLCOfficialInstaller {
     }
 
     foreach ($cachedPath in @(Get-LDLCCachedInstallerPaths -Installer $Installer)) {
+        if($Installer.ContainsKey('GpuProgress') -and [IO.Path]::GetFileName($cachedPath) -notin @($sources.FileName)){continue}
         $fullCachedPath = [System.IO.Path]::GetFullPath($cachedPath)
         if ($attemptedPaths.ContainsKey($fullCachedPath)) {
             continue

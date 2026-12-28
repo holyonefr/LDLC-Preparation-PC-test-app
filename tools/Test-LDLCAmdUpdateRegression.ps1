@@ -23,9 +23,9 @@ function Start-Sleep {param($Seconds,$Milliseconds)$script:elapsed+=[double]$Sec
 function Clear-LDLCDetectionCaches {}
 function Ensure-LDLCGpuDesktopShortcut($Vendor){$script:shortcuts++}
 function Get-ItemProperty {param($LiteralPath)throw 'Isolated registry'}
-function Get-LDLCGpuAdapters {return @([pscustomobject]@{Name='AMD Radeon';PNPDeviceID='PCI\VEN_1002&DEV_ABCD';ConfigManagerErrorCode=0})}
+function Get-LDLCGpuAdapters {return @([pscustomobject]@{Name='AMD Radeon';PNPDeviceID=$script:deviceId;ConfigManagerErrorCode=0})}
 function Get-LDLCGpuHardwareRecords($ClassName){
- if($ClassName -eq 'Win32_PnPSignedDriver'){return [pscustomobject]@{DeviceID='PCI\VEN_1002&DEV_ABCD';DeviceClass='DISPLAY';IsSigned=$true;DriverProviderName='Advanced Micro Devices';InfName='oem12.inf';DriverVersion=$script:driver}}
+ if($ClassName -eq 'Win32_PnPSignedDriver'){return [pscustomobject]@{DeviceID=$script:deviceId;DeviceClass='DISPLAY';IsSigned=$true;DriverProviderName='Advanced Micro Devices';InfName='oem12.inf';DriverVersion=$script:driver}}
  throw 'Unexpected host hardware access'
 }
 function Get-LDLCGpuComputerFormFactor {return [pscustomobject]@{Known=$true;Portable=$script:laptop;Reason='simulated form factor'}}
@@ -39,6 +39,10 @@ function Resolve-LDLCAmdGpuFullOfficialSources($AutoDetectSource){
  return [pscustomobject]@{Version='99.10.1';PageUrl='https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-99-10-1.html';Url='https://drivers.amd.com/drivers/whql-amd-software-adrenalin-edition-99.10.1-win10-win11.exe';FileName='whql-amd-software-adrenalin-edition-99.10.1-win10-win11.exe';IsFullPackage=$true}
 }
 function Get-LDLCAmdAdrenalinInstallerDefinition {return @{MinBytes=64;DownloadTimeoutSeconds=1;ValidationTimeoutSeconds=2}}
+function Receive-LDLCGpuFile {
+    param($Uri,$OutFile,$TimeoutSec,$Referer,$Label,$ProgressPercent)
+    Invoke-WebRequest -Uri $Uri -Headers @{Referer=$Referer} -OutFile $OutFile -TimeoutSec $TimeoutSec -UseBasicParsing
+}
 function Invoke-WebRequest {param($Uri,$Headers,$OutFile,$TimeoutSec,[switch]$UseBasicParsing)
  $script:downloads++;$script:paths+= $OutFile
  $bytes=New-Object byte[] 128;$bytes[0]=0x4d;$bytes[1]=0x5a;$bytes[0x3c]=0x40;$bytes[0x40]=0x50;$bytes[0x41]=0x45
@@ -49,7 +53,7 @@ function Get-AuthenticodeSignature {param($LiteralPath)return [pscustomobject]@{
 function Expand-LDLCAmdPackageMetadata {param($Path,$Destination)
  [void][IO.Directory]::CreateDirectory($Destination)
  $id=if($script:wrongInf){'DEAD'}else{'ABCD'}
- [IO.File]::WriteAllText((Join-Path $Destination 'amd.inf'),"[Version]`nClass=DISPLAY`nDriverVer=10/20/2026,32.0.2.5`n[Models.NTamd64]`n%AMD%=Install,PCI\VEN_1002&DEV_$id`n")
+ [IO.File]::WriteAllText((Join-Path $Destination 'amd.inf'),"[Version]`nClass=DISPLAY`nDriverVer=10/20/2026,32.0.2.5`n[Models.NTamd64]`n%AMD%=Install,PCI\VEN_1002&DEV_$id$($script:infSuffix)`n")
 }
 function Invoke-LDLCAmdGpuInstaller($Path,$Installer){
  $script:launches++
@@ -59,8 +63,9 @@ function Invoke-LDLCAmdGpuInstaller($Path,$Installer){
  if($script:reboot){$script:PendingReboot=$true;return 3010}
  return 0
 }
-foreach($name in @('no-op-old','update-both','application-only','driver-only','already-current','wrong-device','signature-error','installer-1603','reboot-incomplete','source-offline','download-interrupted','newer-driver-older-app','newer-app-older-driver','laptop')){
+foreach($name in @('no-op-old','update-both','application-only','driver-only','already-current','wrong-device','signature-error','installer-1603','reboot-incomplete','source-offline','download-interrupted','newer-driver-older-app','newer-app-older-driver','laptop','mobile-exact','mobile-generic','mobile-other')){
  $script:elapsed=0;$script:ok=@();$script:warn=@();$script:errors=@();$script:shortcuts=0;$script:downloads=0;$script:launches=0;$script:resolutions=0;$script:paths=@()
+ $script:deviceId='PCI\VEN_1002&DEV_ABCD';$script:infSuffix=''
  $script:driver='31.0.1.2';$script:software='20.1.1';$script:laptop=$false;$script:offline=$false;$script:interrupted=$false;$script:badSignature=$false;$script:wrongInf=$false;$script:installerError=$false;$script:reboot=$false;$script:PendingReboot=$false;$script:updateDriver=$false;$script:updateSoftware=$false
  $expected='error'
  switch($name){
@@ -76,14 +81,20 @@ foreach($name in @('no-op-old','update-both','application-only','driver-only','a
   'download-interrupted' {$script:interrupted=$true}
   'newer-driver-older-app' {$script:driver='33.0.0.0'}
   'newer-app-older-driver' {$script:software='99.11.1'}
+  'mobile-exact' {$script:laptop=$true;$script:deviceId+='&SUBSYS_12345678&REV_01\1';$script:infSuffix='&SUBSYS_12345678';$script:updateDriver=$true;$script:updateSoftware=$true;$expected='success'}
+  'mobile-generic' {$script:laptop=$true;$script:deviceId+='&SUBSYS_12345678&REV_01\1';$expected='skipped'}
+  'mobile-other' {$script:laptop=$true;$script:deviceId+='&SUBSYS_12345678&REV_01\1';$script:infSuffix='&SUBSYS_99999999';$expected='skipped'}
   'laptop' {$script:laptop=$true;$expected='skipped'}
  }
+ if($Historical -and $name -like 'mobile-*'){continue}
  if($Historical -and $name -in @('no-op-old','application-only','driver-only','wrong-device','reboot-incomplete','newer-driver-older-app','newer-app-older-driver')){$expected='success'}
  Install-LDLCAmdStack
  $actual=if($script:errors.Count){'error'}elseif($script:warn.Count -and $script:PendingReboot){'reboot_pending'}elseif($script:ok.Count){'success'}else{'skipped'}
  Assert ($actual -eq $expected) ($name+': expected '+$expected+', observed '+$actual+'; '+($script:errors -join ';'))
  if($actual -in @('error','reboot_pending','skipped')){Assert ($script:shortcuts -eq 0 -and -not ($script:ok -match 'Adrenalin.*confirme|versions cibles.*atteintes')) ($name+': false success')}
  foreach($p in $script:paths){Assert (-not (Test-Path -LiteralPath $p)) ($name+': partial installer retained')}
+ if($name -like 'mobile-*'){Assert ($script:downloads -eq 1) 'Portable must inspect current INF';Assert ($script:launches -eq [int]($name -eq 'mobile-exact')) 'Incorrect laptop installer call count'}
+ if(!$Historical -and $name -eq 'download-interrupted'){Assert ($script:downloads -eq 3) 'Three attempts expected'}
  if($name -eq 'laptop'){Assert ($script:downloads -eq 0 -and $script:resolutions -eq 0) 'Laptop network request'}
  if(-not $Historical -and $name -eq 'already-current'){Assert ($script:downloads -eq 1 -and $script:launches -eq 0) 'Current versions must be checked online without reinstall/downgrade'}
  if(-not $Historical -and $name -in @('wrong-device','newer-driver-older-app','newer-app-older-driver')){Assert ($script:launches -eq 0) 'Incompatible INF must block before installation'}

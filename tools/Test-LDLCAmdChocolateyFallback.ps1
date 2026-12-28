@@ -49,6 +49,10 @@ function Expand-LDLCAmdPackageMetadata {param($Path,$Destination)
  $id=if($script:wrongInf){'DEAD'}else{'ABCD'}
  [IO.File]::WriteAllText((Join-Path $Destination 'amd.inf'),"[Version]`nClass=DISPLAY`nDriverVer=01/01/2026,32.0.2.5`n[Models.NTamd64]`n%AMD%=Install,PCI\VEN_1002&DEV_$id`n")
 }
+function Receive-LDLCGpuFile {
+    param($Uri,$OutFile,$TimeoutSec,$Referer,$Label,$ProgressPercent)
+    Invoke-WebRequest -Uri $Uri -Headers @{Referer=$Referer} -OutFile $OutFile -TimeoutSec $TimeoutSec -UseBasicParsing
+}
 function Invoke-WebRequest {
  param($Uri,$Headers,$OutFile,$TimeoutSec,[switch]$UseBasicParsing)
  $script:paths+= $OutFile

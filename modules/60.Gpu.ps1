@@ -81,6 +81,85 @@ function ConvertTo-LDLCNvidiaLookupName {
     return (($Name -replace '(?i)\(R\)|\(TM\)', '' -replace '(?i)^NVIDIA\s+', '' -replace '[^a-zA-Z0-9]+', ' ').Trim().ToLowerInvariant())
 }
 
+function Invoke-LDLCGpuRequest {
+    param([string]$Label,[scriptblock]$Action,[string]$PartialPath)
+    for($attempt=1;$attempt -le 3;$attempt++){
+        if(Get-Command Stop-IfRequested -ErrorAction SilentlyContinue){Stop-IfRequested}
+        try {
+            return (& $Action)
+        } catch {
+            if($PartialPath){Remove-Item -LiteralPath $PartialPath -Force -ErrorAction SilentlyContinue}
+            if((Get-Command Test-LDLCStopRequestError -ErrorAction SilentlyContinue) -and (Test-LDLCStopRequestError -ErrorRecord $_)){throw}
+            $cause=$_.Exception.GetBaseException()
+            $status=[int]$cause.Response.StatusCode
+            if($attempt -ge 3 -or ($status -ge 400 -and $status -lt 500 -and $status -notin 408,429) -or
+                $cause -is [UnauthorizedAccessException] -or $cause -is [Security.SecurityException]){throw}
+            if(Get-Command Write-Step -ErrorAction SilentlyContinue){Write-Step "$Label - tentative $attempt/3 en echec ($($cause.Message)). Nouvelle tentative."}
+            Start-Sleep -Seconds (2*$attempt)
+        }
+    }
+}
+
+function Copy-LDLCGpuStream {
+    param($InputStream,$OutputStream,[long]$Length,[string]$Label,[int]$ProgressPercent,[int]$TimeoutSeconds)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $buffer=New-Object byte[] 262144
+    $total=0L
+    $next=0
+    while(($count=$InputStream.Read($buffer,0,$buffer.Length)) -gt 0){
+        if($clock.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw 'Delai de transfert depasse.'}
+        $OutputStream.Write($buffer,0,$count)
+        $total+=$count
+        if($clock.ElapsedMilliseconds -ge $next){
+            if(Get-Command Stop-IfRequested -ErrorAction SilentlyContinue){Stop-IfRequested}
+            $amount=if($Length -gt 0){'{0}% ({1:N1}/{2:N1} Mo)' -f [math]::Min(99,[math]::Floor(100.0*$total/$Length)),($total/1MB),($Length/1MB)}else{'{0:N1} Mo' -f ($total/1MB)}
+            Write-ProgressFile $ProgressPercent "$Label - $amount"
+            $next=$clock.ElapsedMilliseconds+1200
+        }
+    }
+    if(!$total -or ($Length -ge 0 -and $total -ne $Length)){throw "Transfert incomplet ($total/$Length octets)."}
+    $OutputStream.Flush()
+    Write-ProgressFile $ProgressPercent "$Label - transfert termine, verification..."
+}
+
+function Receive-LDLCGpuFile {
+    param([string]$Uri,[string]$OutFile,[int]$TimeoutSec,[string]$Referer,[string]$Label,[int]$ProgressPercent)
+    $hosts=if($Referer){@('drivers.amd.com','download.amd.com')}else{@('download.nvidia.com')}
+    $current=[uri]$Uri
+    $response=$null
+    $inputStream=$null
+    $outputStream=$null
+    try {
+        for($hop=0;$hop -le 5;$hop++){
+            $hostName=$current.DnsSafeHost
+            if($current.Scheme -ne 'https' -or $current.Port -ne 443 -or $current.UserInfo -or
+               !($hostName -in $hosts -or (!$Referer -and $hostName -like '*.download.nvidia.com'))){
+                throw [Security.SecurityException]::new("Domaine GPU refuse : $hostName")
+            }
+            $request=[Net.HttpWebRequest]::Create($current)
+            $request.AllowAutoRedirect=$false
+            $request.Timeout=45000
+            $request.ReadWriteTimeout=60000
+            $request.UserAgent='AllInApp/1.0'
+            $request.Headers['Cache-Control']='no-cache'
+            if($Referer){$request.Referer=$Referer}
+            $response=$request.GetResponse()
+            if([int]$response.StatusCode -eq 200){break}
+            if([int]$response.StatusCode -notin 301,302,303,307,308 -or !$response.Headers['Location'] -or $hop -eq 5){throw 'Reponse HTTP GPU inattendue.'}
+            $current=[uri]::new($current,$response.Headers['Location'])
+            $response.Dispose()
+            $response=$null
+        }
+        $inputStream=$response.GetResponseStream()
+        $outputStream=[IO.File]::Open($OutFile,'CreateNew','Write','None')
+        Copy-LDLCGpuStream $inputStream $outputStream $response.ContentLength $Label $ProgressPercent $TimeoutSec
+    } finally {
+        if($outputStream){$outputStream.Dispose()}
+        if($inputStream){$inputStream.Dispose()}
+        if($response){$response.Dispose()}
+    }
+}
+
 function Resolve-LDLCNvidiaDriverOfficialSources {
     param([Parameter(Mandatory = $true)]$Context)
 
@@ -95,10 +174,10 @@ function Resolve-LDLCNvidiaDriverOfficialSources {
 
     $product = $null
     if (-not [string]::IsNullOrWhiteSpace($lookupName) -and $lookupName -notmatch 'microsoft basic display') {
-        [xml]$catalog = (Invoke-WebRequest `
+        [xml]$catalog = (Invoke-LDLCGpuRequest "Catalogue NVIDIA" { Invoke-WebRequest `
             -Uri 'https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3' `
             -UseBasicParsing `
-            -TimeoutSec 60).Content
+            -TimeoutSec 60 -ErrorAction Stop }).Content
 
         $entries = @($catalog.LookupValueSearch.LookupValues.LookupValue)
         $product = $entries |
@@ -149,7 +228,7 @@ function Resolve-LDLCNvidiaDriverOfficialSources {
             "&upCRD=$($profile.upCRD)&qnf=$($profile.qnf)" +
             '&sort1=0&numberOfResults=1'
 
-        $response = Invoke-RestMethod -Uri $uri -Method Get -TimeoutSec 60
+        $response = Invoke-LDLCGpuRequest 'Pilote NVIDIA' { Invoke-RestMethod -Uri $uri -Method Get -TimeoutSec 60 -ErrorAction Stop }
         $info = $response.IDS[0].downloadInfo
         $downloadUrl = [string]$info.DownloadURL
         if ($response.Success -ne '1' -or [string]::IsNullOrWhiteSpace($downloadUrl)) {
@@ -316,7 +395,7 @@ function Get-LDLCAmdOfficialInstallerLinks {
 function Resolve-LDLCAmdGpuOfficialSource {
     # Auto-Detect is discovery metadata only; it is not proof that a driver updated.
     $pageUrl='https://www.amd.com/en/support/download/drivers.html'
-    $response=Invoke-WebRequest -Uri $pageUrl -Headers @{'Cache-Control'='no-cache';Pragma='no-cache'} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+    $response=Invoke-LDLCGpuRequest 'Catalogue AMD' { Invoke-WebRequest -Uri $pageUrl -Headers @{'Cache-Control'='no-cache';Pragma='no-cache'} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop }
     $latest=Get-LDLCAmdOfficialInstallerLinks -Html ([string]$response.Content) -PageUrl $pageUrl |
         Where-Object {-not $_.IsFullPackage} | Sort-Object {[version]$_.Version} -Descending | Select-Object -First 1
     if(-not $latest){throw 'Lien Auto-Detect Adrenalin actuel introuvable sur la page AMD officielle.'}
@@ -329,7 +408,7 @@ function Resolve-LDLCAmdGpuFullOfficialSources {
     # Derive the current official release note, never a pinned driver URL/version.
     $releaseVersion=[version]$AutoDetectSource.Version
     $releaseUrl='https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-'+($releaseVersion.ToString() -replace '\.','-')+'.html'
-    $response=Invoke-WebRequest -Uri $releaseUrl -Headers @{'Cache-Control'='no-cache';Pragma='no-cache'} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+    $response=Invoke-LDLCGpuRequest 'Catalogue AMD' { Invoke-WebRequest -Uri $releaseUrl -Headers @{'Cache-Control'='no-cache';Pragma='no-cache'} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop }
     $sources=@(Get-LDLCAmdOfficialInstallerLinks -Html ([string]$response.Content) -PageUrl $releaseUrl | Where-Object {$_.IsFullPackage -and [version]$_.Version -eq $releaseVersion} | Sort-Object Url -Unique)
     if(-not $sources.Count){throw ('Package Adrenalin complet '+$AutoDetectSource.Version+' introuvable dans la note AMD officielle. Aucun ancien package reutilise.')}
     return $sources
@@ -368,7 +447,7 @@ function Test-LDLCAmdInfHardwareMatch {
 }
 
 function Get-LDLCAmdPackageDriverTargets {
-    param([Parameter(Mandatory=$true)][string]$MetadataPath,[Parameter(Mandatory=$true)][string[]]$PnpDeviceIds,[int]$WindowsBuild=[Environment]::OSVersion.Version.Build)
+    param([Parameter(Mandatory=$true)][string]$MetadataPath,[Parameter(Mandatory=$true)][string[]]$PnpDeviceIds,[int]$WindowsBuild=[Environment]::OSVersion.Version.Build,[switch]$RequireSubsystem)
     $targets=@{}
     foreach($inf in @(Get-ChildItem -LiteralPath $MetadataPath -Filter '*.inf' -File -Recurse)){
         $text=[IO.File]::ReadAllText($inf.FullName)
@@ -390,6 +469,7 @@ function Get-LDLCAmdPackageDriverTargets {
             if(-not $eligible){continue}
             # Match a complete hardware ID on a models entry, never a comment or substring.
             foreach($m in [regex]::Matches($line,'(?i)^\s*[^;=]+=[^;]*?,\s*(?<id>PCI\\VEN_1002&DEV_[0-9A-F]{4}(?:&(?:SUBSYS_[0-9A-F]{8}|REV_[0-9A-F]{2}))*)\s*(?:,|;|$)')){
+                if($RequireSubsystem -and $m.Groups['id'].Value -notmatch '&SUBSYS_[0-9A-F]{8}'){continue}
                 foreach($id in $PnpDeviceIds){
                     if((Test-LDLCAmdInfHardwareMatch -HardwareId $m.Groups['id'].Value -PnpDeviceId $id) -and
                         (-not $targets.ContainsKey($id) -or [version]$version -gt [version]$targets[$id].DriverVersion)){
@@ -860,35 +940,24 @@ function Install-LDLCNvidiaAppIfNeeded {
         }
     }
     catch {
+        if(Test-LDLCStopRequestError $_){throw}
         Write-Info "Verification de version NVIDIA App indisponible : $($_.Exception.Message)"
     }
 
-    $mustInstall = (-not $nvidiaApp)
+    if($targetVersion -notmatch '^\d+(?:\.\d+){1,3}$'){
+        Write-Warn "NVIDIA App - version officielle indisponible, mise a jour non confirmee. Installee=$($nvidiaApp.DisplayVersion)"
+        if($nvidiaApp){Ensure-LDLCGpuDesktopShortcut -Vendor 'NVIDIA'}
+        return $false
+    }
+    Write-Step "NVIDIA App - installee=$($nvidiaApp.DisplayVersion), cible=$targetVersion"
     if ($nvidiaApp) {
         $source = if ($nvidiaApp.ExePath) { $nvidiaApp.ExePath } else { $nvidiaApp.DetectedBy }
         $installedVersion = [string]$nvidiaApp.DisplayVersion
-        if (-not [string]::IsNullOrWhiteSpace($targetVersion)) {
-            if (Test-LDLCVersionAtLeast -InstalledVersion $installedVersion -RequiredVersion $targetVersion) {
-                Write-Ok "NVIDIA App confirmee a jour (version $installedVersion, cible officielle $targetVersion)."
-                Write-ProgressFile $ProgressPercent 'NVIDIA App deja a jour.'
-                Ensure-LDLCGpuDesktopShortcut -Vendor 'NVIDIA'
-                return $true
-            }
-
-            $mustInstall = $true
-            $versionText = if ($installedVersion) { $installedVersion } else { 'inconnue' }
-            Write-Step "NVIDIA App detectee ($source, version $versionText) : mise a jour vers la version officielle $targetVersion."
-        }
-        else {
-            Write-Warn "NVIDIA App confirmee ($source), mais la version officielle est indisponible : mise a jour non forcee."
-            Write-ProgressFile $ProgressPercent 'NVIDIA App presente, verification de version indisponible.'
+        if (Test-LDLCVersionAtLeast -InstalledVersion $installedVersion -RequiredVersion $targetVersion) {
+            Write-Ok "NVIDIA App confirmee a jour (version $installedVersion, cible officielle $targetVersion)."
             Ensure-LDLCGpuDesktopShortcut -Vendor 'NVIDIA'
             return $true
         }
-    }
-
-    if (-not $mustInstall) {
-        return $true
     }
 
     if (-not $nvidiaApp) {
@@ -897,6 +966,7 @@ function Install-LDLCNvidiaAppIfNeeded {
     Write-ProgressFile $ProgressPercent 'Installation ou mise a jour de NVIDIA App...'
 
     $definition = Get-LDLCNvidiaAppInstallerDefinition
+    $definition.GpuProgress=$ProgressPercent
     if ($latestSource -and -not [string]::IsNullOrWhiteSpace([string]$latestSource.Url)) {
         $definition.Resolver = ''
         $definition.Urls = @([string]$latestSource.Url)
@@ -908,11 +978,7 @@ function Install-LDLCNvidiaAppIfNeeded {
             return $false
         }
 
-        if (-not [string]::IsNullOrWhiteSpace($targetVersion) -and -not [string]::IsNullOrWhiteSpace([string]$candidate.DisplayVersion)) {
-            return (Test-LDLCVersionAtLeast -InstalledVersion ([string]$candidate.DisplayVersion) -RequiredVersion $targetVersion)
-        }
-
-        return $true
+        return (Test-LDLCVersionAtLeast -InstalledVersion ([string]$candidate.DisplayVersion) -RequiredVersion $targetVersion)
     }.GetNewClosure()
     $result = Invoke-LDLCOfficialInstaller `
         -Installer $definition `
@@ -924,6 +990,10 @@ function Install-LDLCNvidiaAppIfNeeded {
     }
 
     $verifiedApp = Get-LDLCNvidiaAppInstallation -Refresh
+    if ($verifiedApp -and !$result.Success) {
+        Write-Err "NVIDIA App non validee, observee=$($verifiedApp.DisplayVersion), cible=$targetVersion. $($result.Reason)"
+        return $false
+    }
     if ($verifiedApp) {
         $source = if ($verifiedApp.ExePath) { $verifiedApp.ExePath } else { $verifiedApp.DetectedBy }
         $verifiedVersion = [string]$verifiedApp.DisplayVersion
@@ -935,7 +1005,8 @@ function Install-LDLCNvidiaAppIfNeeded {
         }
 
         if (-not [string]::IsNullOrWhiteSpace($targetVersion) -and [string]::IsNullOrWhiteSpace($verifiedVersion)) {
-            Write-Warn "NVIDIA App confirmee apres installation ($source), mais sa version est illisible : la derniere version ne peut pas etre confirmee."
+            Write-Warn "NVIDIA App confirmee apres installation ($source), mais sa version est illisible : la derniere version ne peut pas etre confirmee. Cible=$targetVersion."
+            return $false
         }
         else {
             $versionSuffix = if ($verifiedVersion) { ", version $verifiedVersion" } else { ', version non lisible' }
@@ -1152,6 +1223,7 @@ function Install-LDLCNvidiaDriverOfficial {
     $label = if ($Professional) { 'pilote NVIDIA Studio/RTX' } else { 'pilote NVIDIA Game Ready' }
     Write-ProgressFile $ProgressPercent "Installation du $label via NVIDIA officiel..."
     $definition = Get-LDLCNvidiaDriverInstallerDefinition -GpuName $GpuName -PnpDeviceId $PnpDeviceId -Professional:$Professional
+    $definition.GpuProgress=$ProgressPercent
     if (@($OfficialSources).Count -gt 0) {
         $definition.Resolver = ''
         $definition.Urls = @($OfficialSources | ForEach-Object { [string]$_.Url } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -1181,8 +1253,7 @@ function Install-LDLCNvidiaDriverOfficial {
 
     $driver = Get-LDLCInstalledVendorDisplayDriver -Vendor 'NVIDIA'
     $installedDriverVersion = Get-LDLCNvidiaGameReadyDriverVersion -DriverInfo $driver
-    if ($result.Success -and $driver -and
-        ([string]::IsNullOrWhiteSpace($TargetVersion) -or (Test-LDLCVersionAtLeast -InstalledVersion $installedDriverVersion -RequiredVersion $TargetVersion -NvidiaDriver))) {
+    if ($result.Success -and $driver -and (Test-LDLCVersionAtLeast -InstalledVersion $installedDriverVersion -RequiredVersion $TargetVersion -NvidiaDriver)) {
         Write-Ok "$label confirme apres installation officielle (version $installedDriverVersion, methode $($result.Method))."
         return $true
     }
@@ -1304,6 +1375,7 @@ function Install-LDLCNvidiaStack {
         }
     }
     catch {
+        if(Test-LDLCStopRequestError $_){throw}
         Write-Warn "Verification de la derniere version $driverLabel indisponible : $($_.Exception.Message)"
     }
 
@@ -1322,7 +1394,7 @@ function Install-LDLCNvidiaStack {
         }
     }
     elseif (-not $installDriver -and $currentDriverInfo) {
-        Write-Info "$driverLabel present ($currentDriver), mais la version officielle n'a pas pu etre determinee. Mise a jour non forcee."
+        Write-Warn "$driverLabel present ($currentDriver), mais la version officielle n'a pas pu etre determinee. Mise a jour non forcee."
     }
 
     if ($installDriver) {
@@ -1351,6 +1423,8 @@ function Install-LDLCNvidiaStack {
         Clear-LDLCDetectionCaches
     }
 
+    $driverAfter = Get-LDLCNvidiaGameReadyDriverVersion -DriverInfo (Get-LDLCInstalledVendorDisplayDriver -Vendor 'NVIDIA')
+    Write-Step "$driverLabel - avant=$currentDriver, observe=$driverAfter, cible=$targetDriverVersion"
     [void](Install-LDLCNvidiaAppIfNeeded -ProgressPercent ($StartPercent + 3))
     Ensure-LDLCGpuDesktopShortcut -Vendor 'NVIDIA'
 }
@@ -1471,8 +1545,15 @@ function Install-LDLCAmdStack {
     $amdAdapters=@(Get-LDLCGpuAdapters | Where-Object {(Get-LDLCGpuAdapterVendor -Adapter $_) -eq 'AMD'})
     if(-not $amdAdapters.Count){Write-Step 'AMD non applicable : aucun adaptateur graphique AMD present.';return}
     $formFactor=Get-LDLCGpuComputerFormFactor
-    if($formFactor.Portable -or -not $formFactor.Known){Write-Step ('AMD Adrenalin ignore : '+$formFactor.Reason);return}
+    if(-not $formFactor.Known){Write-Step ('AMD Adrenalin ignore : '+$formFactor.Reason);return}
     $deviceIds=@($amdAdapters | ForEach-Object {[string]$_.PNPDeviceID} | Select-Object -Unique)
+    if($formFactor.Portable){
+        if(@($deviceIds | Where-Object {$_ -notmatch '(?i)^PCI\\VEN_1002&DEV_[0-9A-F]{4}&SUBSYS_[0-9A-F]{8}(?:&|\\|$)'}).Count){
+            Write-Step 'AMD portable : identifiant constructeur manquant. Pilote OEM conserve.'
+            return
+        }
+        Write-Step 'AMD portable : correspondance constructeur SUBSYS obligatoire pour chaque GPU.'
+    }
     $tempRoot=$null;$fallbackAllowed=$false;$exitCode=$null
     # Scope-local: Windows PowerShell HTTP progress can severely slow large packages.
     # Application progress still comes from Write-ProgressFile.
@@ -1495,10 +1576,12 @@ function Install-LDLCAmdStack {
             Write-ProgressFile $StartPercent ('Telechargement AMD Adrenalin '+$source.Version+' (package complet)')
             Write-Step ('Telechargement AMD officiel : '+$source.Url)
             try {
-                Invoke-WebRequest -Uri $source.Url -Headers @{Referer=$source.PageUrl;'Cache-Control'='no-cache';Pragma='no-cache'} -OutFile $downloadPath -UseBasicParsing -TimeoutSec $definition.DownloadTimeoutSeconds -ErrorAction Stop | Out-Null
+                Invoke-LDLCGpuRequest 'AMD Adrenalin' -PartialPath $downloadPath -Action {
+                    Receive-LDLCGpuFile -Uri $source.Url -Referer $source.PageUrl -OutFile $downloadPath -TimeoutSec $definition.DownloadTimeoutSeconds -Label "AMD $($source.Version)" -ProgressPercent $StartPercent
+                }
                 if(-not (Test-LDLCAmdGpuInstallerFile -Path $downloadPath -MinBytes $definition.MinBytes)){throw 'Installateur AMD refuse : taille, entetes MZ/PE ou signature AMD valide non confirmes.'}
                 Expand-LDLCAmdPackageMetadata -Path $downloadPath -Destination $metadata
-                $targets=@(Get-LDLCAmdPackageDriverTargets -MetadataPath $metadata -PnpDeviceIds $deviceIds)
+                $targets=@(Get-LDLCAmdPackageDriverTargets -MetadataPath $metadata -PnpDeviceIds $deviceIds -RequireSubsystem:([bool]$formFactor.Portable))
                 $selected=$source;break
             }catch{
                 if(Test-LDLCStopRequestError -ErrorRecord $_){throw}
@@ -1507,9 +1590,14 @@ function Install-LDLCAmdStack {
                 if(Test-Path -LiteralPath $downloadPath){Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue}
             }
         }
+        if(!$selected -and $formFactor.Portable -and $failures.Count -eq $sources.Count -and !($failures | Where-Object {$_ -notlike '*non pris en charge par ce package*'})){
+            Write-Warn 'AMD portable : aucun package actuel avec correspondance constructeur exacte. Pilote OEM conserve.'
+            return
+        }
         if(-not $selected){throw ('Aucun package AMD '+$discovery.Version+' verifie pour tous les GPU : '+($failures -join ' | '))}
         foreach($target in $targets){Write-Step ('Cible pilote AMD '+$target.PnpDeviceId+' : '+$target.DriverVersion+' (INF du package signe).')}
         $beforeSoftware=Get-LDLCAmdSoftwareInstallation -Refresh
+        Write-Step "AMD Adrenalin - installee=$($beforeSoftware.DisplayVersion), cible=$($selected.Version)"
         if((Test-LDLCAmdSoftwareTargetReady -Software $beforeSoftware -ReleaseVersion $selected.Version -MetadataPath $metadata) -and (Test-LDLCAmdDriverTargetsReady -Targets $targets)){
             Write-Ok ('AMD Adrenalin '+$selected.Version+' : versions cibles deja atteintes ou depassees ; aucun ancien pilote impose.')
             Ensure-LDLCGpuDesktopShortcut -Vendor 'AMD';return

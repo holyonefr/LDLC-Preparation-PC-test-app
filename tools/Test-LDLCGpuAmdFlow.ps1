@@ -50,6 +50,10 @@ function Write-FakePe {
     $bytes[0x40] = 0x50; $bytes[0x41] = 0x45
     [System.IO.File]::WriteAllBytes($Path, $bytes)
 }
+function Receive-LDLCGpuFile {
+    param($Uri,$OutFile,$TimeoutSec,$Referer,$Label,$ProgressPercent)
+    Invoke-WebRequest -Uri $Uri -Headers @{Referer=$Referer} -OutFile $OutFile -TimeoutSec $TimeoutSec -UseBasicParsing
+}
 function Invoke-WebRequest {
     param($Uri, $Headers, $OutFile, $TimeoutSec, [switch]$UseBasicParsing)
     if ($script:NetworkFailure) { throw 'simulated network failure' }

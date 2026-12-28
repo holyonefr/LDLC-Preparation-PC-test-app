@@ -1079,3 +1079,7 @@ précédentes. Dernière synchronisation : docs/preuves/métadonnées seulement.
 ## All in App — candidat du 14 décembre 2026
 
 Les quatre éditions partagent les modules 88/89. Clé publique officielle intégrée ; clé privée hors Git. Distribution publique séparée All-in-App-Releases. Compilation et tests natifs réussis, qualification Windows 11 finale en cours (VM run 49310094673). Les sources restent candidates ; aucune publication stable ne doit être déduite des jobs de diagnostic verts. Lire ALL_IN_APP_2026-12-14.md et MISES_A_JOUR_SIGNATURE.md pour preuves, corrections WUA/ADDON et limites du diagnostic SystemSettings initial.
+
+## 1.0.1 GPU
+
+NVIDIA App et pilotes, AMD Adrenalin. Trois tentatives de transfert au maximum, suivi en octets, validation des versions. Sur portable AMD, exiger un identifiant SUBSYS exact dans les INF. Tests isoles dans tools/Test-LDLCGpuTransfers.ps1 et Test-LDLCAmdUpdateRegression.ps1. Installation physique sur GPU a valider.
