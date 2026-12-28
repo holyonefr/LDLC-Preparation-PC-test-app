@@ -29,7 +29,7 @@ try {
     $file=Join-Path $stage 'updater.ps1'
     [IO.File]::WriteAllText($file,$code,[Text.UTF8Encoding]::new($true))
     $url='http://127.0.0.1:'+$server.LocalEndpoint.Port+'/candidate.exe'
-    @{Current='2.7.7.0';Edition=$id.Edition;Repository=$id.Repository;Version=$version;Target=$target;Destination=$destination;Downloaded=(Join-Path $stage 'candidate.exe');Hash=$digest;ExpectedOldHash=$digest;ParentId=$PID;ParentStart=0;Url=$url;Size=$exe.Length}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
+    @{Current='0.9.9.0';Edition=$id.Edition;Repository=$id.Repository;Version=$version;Target=$target;Destination=$destination;Downloaded=(Join-Path $stage 'candidate.exe');Hash=$digest;ExpectedOldHash=$digest;ParentId=$PID;ParentStart=0;Url=$url;Size=$exe.Length}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'job.json') -Encoding UTF8
     $helper=Start-Process powershell.exe -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',('"'+$file+'"')) -PassThru -RedirectStandardError (Join-Path $root 'error.txt')
     [void]$helper.Handle
     $timer=[Diagnostics.Stopwatch]::StartNew()
