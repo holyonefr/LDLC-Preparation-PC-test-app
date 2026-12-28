@@ -58,12 +58,9 @@ foreach ($path in @($exePath, $hashManifestPath)) {
 
 $exe = Get-Item -LiteralPath $exePath
 if ($exe.Length -gt 12582912) { throw "Executable principal trop gros : $($exe.Length) octets" }
-$versionMatch = [regex]::Match($build, '\[string\]\$Version\s*=\s*''([^'']+)''')
-if (-not $versionMatch.Success) { throw 'Version par defaut introuvable dans le script de build.' }
-$expectedVersion = $versionMatch.Groups[1].Value
-if (Test-Path -LiteralPath (Join-Path $root 'sync\core-version.json')) {
-    $expectedVersion = (Get-Content -LiteralPath (Join-Path $root 'sync\core-version.json') -Raw | ConvertFrom-Json).ToolVersion + '.0'
-}
+$coreVersion = (Get-Content -LiteralPath (Join-Path $root 'sync/core-version.json') -Raw | ConvertFrom-Json).ToolVersion
+if ($coreVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Version de livraison invalide.' }
+$expectedVersion = $coreVersion + '.0'
 $releaseBundlePath = Join-Path $root ('dist\' + $delivery.BaseName + '-' + $expectedVersion + '.zip')
 if ($exe.VersionInfo.FileVersion -ne $expectedVersion) { throw "Version du lanceur inattendue : $($exe.VersionInfo.FileVersion)" }
 
