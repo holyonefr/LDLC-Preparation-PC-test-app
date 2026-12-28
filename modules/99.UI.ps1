@@ -212,7 +212,18 @@ $script:stopFileCreated = $false
 $script:forceStopDone = $false
 $script:gracefulStopTimeoutSeconds = 8
 $script:closeAfterForceSeconds = 10
-$script:LDLCAppVersionLabel = 'Version 1.0'
+function Get-LDLCAppVersionLabel {
+    # The build injects the shared release version for script previews.
+    $value = $script:LDLCTelemetryToolVersion
+    if (Test-LDLCRunningAsExecutable) {
+        try {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Get-LDLCEntryPointPath))
+            if ($info.FileVersion) { $value = $info.FileVersion }
+        } catch { } # Keep the embedded version when file metadata is unavailable.
+    }
+    return 'Version ' + ($value -replace '^(\d+\.\d+\.\d+)\.0$', '$1')
+}
+$script:LDLCAppVersionLabel = Get-LDLCAppVersionLabel
 
 function Convert-X {
     param([int]$Value)

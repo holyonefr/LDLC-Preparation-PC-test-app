@@ -1,0 +1,41 @@
+name: Version footer preview
+on:
+  push:
+    branches: [codex/ui-version-auto]
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    env:
+      LDLC_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+            if(Test-Path tools/Build-LDLCPreparationPCExe.ps1){
+              ./tools/Build-LDLCPreparationPCExe.ps1
+            } else {
+              [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+              Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+              Install-Module ps2exe -RequiredVersion 1.0.17 -Scope CurrentUser -Force -AllowClobber
+              Import-Module ps2exe
+              ./tools/Rebuild-LDLCPreparationPC.ps1 -Source worker
+              ./tools/Rebuild-LDLCPreparationPC.ps1 -Source main
+              ./tools/Build-LDLCPreparationPCAddonExe.ps1
+            }
+            foreach($test in 'Test-PreparationUiLaunch','Test-UiCanvasGeometry','Test-LDLCUIBranding'){
+              if(!(Test-Path "tools/$test.ps1")){continue}
+              $output=& powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1
+              if($LASTEXITCODE){throw "$test $output"}
+              Write-Host "::notice::$test OK $output"
+            }
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -f artifacts/preview/ui-preview.png
+            git commit -m 'Save native preview of the version footer [skip ci]'
+            git push origin HEAD:refs/heads/codex/ui-version-auto
+          }catch{Write-Host "::error::$($_.Exception.Message) $($_.ScriptStackTrace -replace '\s+',' ')";throw}

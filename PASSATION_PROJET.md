@@ -1,3 +1,7 @@
+# Version affichée dans le pied de fenêtre
+
+La version du fichier EXE est lue une fois au démarrage. En mode script, la version intégrée à la compilation sert de référence. Une révision nulle est masquée.
+
 # Candidat transversal du 14 décembre 2026
 
 Voir [ALL_IN_APP_2026-12-14.md](ALL_IN_APP_2026-12-14.md). Sources en cours de validation ; aucune livraison stable déclarée.

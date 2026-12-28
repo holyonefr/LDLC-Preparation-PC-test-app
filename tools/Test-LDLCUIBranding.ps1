@@ -20,8 +20,8 @@ if ($content -match '\$script:LDLCBrandTagline') {
     throw 'La variable LDLCBrandTagline ne doit plus etre utilisee.'
 }
 
-if ($content -notmatch [regex]::Escape("'Version 1.0'")) {
-    throw 'La mention UI "Version 1.0" est introuvable.'
+if ($content -notmatch [regex]::Escape('$script:LDLCAppVersionLabel = Get-LDLCAppVersionLabel')) {
+    throw 'La version dynamique est introuvable.'
 }
 
 if (-not (Test-Path -LiteralPath $v2AssetPath)) {

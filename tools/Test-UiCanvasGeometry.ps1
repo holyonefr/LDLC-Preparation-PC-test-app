@@ -59,7 +59,10 @@ $asset = if (Test-Path (Join-Path $root 'assets/UI_BackgroundNKS.v2.png')) { 'as
 $image = [Drawing.Image]::FromFile((Join-Path $root $asset))
 $script:LDLCUiOverlay = New-Object Windows.Forms.Panel
 $script:LDLCQuitButton = New-Object Windows.Forms.Button
-$script:LDLCAppVersionLabel = 'Version 1.0'
+function Test-LDLCRunningAsExecutable { return $false }
+$script:LDLCTelemetryToolVersion = '2.7.7.1'
+$script:LDLCAppVersionLabel = Get-LDLCAppVersionLabel
+Assert-True ($script:LDLCAppVersionLabel -eq 'Version 2.7.7.1') 'Missing test revision.'
 $Preview = $true; $script:closing = $false
 $scenarios = 0
 try {
@@ -84,6 +87,8 @@ try {
                     Draw-LDLCStageList -Graphics $graphics -ActiveIndex (Get-LDLCPhaseIndex $percent)
                     Draw-LDLCProgressArea -Graphics $graphics
                     if (Get-Command Draw-LDLCVersionOverlay -ErrorAction SilentlyContinue) { Draw-LDLCVersionOverlay -Graphics $graphics }
+                    $footer = @($script:MeasuredText | Where-Object Text -eq $script:LDLCAppVersionLabel)
+                    Assert-True ($footer.Count -eq 1 -and $footer[0].TextWidth -le $footer[0].Bounds.Width) "Missing or clipped version at $scale/$dpi"
                     foreach ($text in $script:MeasuredText) {
                         $b = $text.Bounds
                         Assert-True ($b.Left -ge 0 -and $b.Top -ge 0 -and $b.Right -le $width + 1 -and $b.Bottom -le $height + 1) "Text outside canvas at $scale/$dpi : $($text.Text), $b"
