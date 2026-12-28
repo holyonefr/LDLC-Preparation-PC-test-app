@@ -1,3 +1,11 @@
+## Signature Authenticode en attente d’activation
+
+Après validation de l’identité de l’organisation, créer un profil Public Trust dans Azure Artifact Signing. Accorder à l’identité de publication le rôle Artifact Signing Certificate Profile Signer sur ce seul profil. Configurer la fédération GitHub OIDC avec le sujet repo:holyonefr/LDLC-Preparation-PC-test-app:environment:authenticode et l’audience api://AzureADTokenExchange.
+
+Protéger l’environnement GitHub authenticode et le limiter à codex/release-1.0.0. Configurer ses variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, SIGNING_ENDPOINT (URL régionale), SIGNING_ACCOUNT, SIGNING_PROFILE et EXPECTED_PUBLISHER (nom commun exact). Activer ensuite la variable de dépôt ENABLE_ARTIFACT_SIGNING=true.
+
+Le job authenticode utilise le candidat validé de la même exécution. Pour publier, utiliser exclusivement le lot all-in-app-authenticode et son windows-validation.json pour générer le manifeste signé. Ne pas publier le binaire intermédiaire de dist. Une nouvelle signature change le SHA-256. La prochaine livraison est 1.0.1. La publication publique demeure séparée.
+
 # Version 1.0.0
 
 Modifier sync/core-version.json pour chaque livraison. La compilation injecte ToolVersion dans les deux scripts pour la dashboard et dans la version Windows de l’EXE pour le pied de fenêtre. La bêta reste classée avec LDLC. Les nouveaux manifestes signés portent ReleaseSeries=2. Installer la première 1.0.0 manuellement, les anciennes versions 2.x refusent une rétrogradation.

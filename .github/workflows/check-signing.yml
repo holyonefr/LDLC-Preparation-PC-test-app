@@ -1,0 +1,26 @@
+name: Check signing inputs without Azure
+on:
+  push:
+    branches: [codex/authenticode]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          lfs: true
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $path='evidence/all-in-app-2026-12-14/windows-validation.json'
+          $proof=Get-Content $path -Raw | ConvertFrom-Json
+          $params=@{Root='dist';ProofPath=$path;Commit=$proof.Commit;RunId=$proof.NativeBuildRunId}
+          ./tools/Check-Signing.ps1 @params
+          try { ./tools/Check-Signing.ps1 @params -Signed; throw 'Unsigned EXE accepted' }
+          catch { if ($_.Exception.Message -notlike 'Missing or invalid publisher*') { throw } }
+          $params.Commit='wrong'
+          try { ./tools/Check-Signing.ps1 @params; throw 'Wrong commit accepted' }
+          catch { if ($_.Exception.Message -ne 'Build provenance mismatch') { throw } }
