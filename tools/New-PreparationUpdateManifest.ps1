@@ -19,7 +19,7 @@ $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion
 if (-not $version -or [version]$version -le [version]'0.0.0.0') { throw 'Version EXE invalide.' }
 if (-not $AssetName) { $AssetName=[IO.Path]::GetFileName($path) }
 $payload=[ordered]@{
-    SchemaVersion=1;Edition=$Edition;Repository=$repos[$Edition];Version=$version
+    SchemaVersion=1;ReleaseSeries=2;Edition=$Edition;Repository=$repos[$Edition];Version=$version
     Url=('https://github.com/'+$ReleaseRepository+'/releases/download/'+[uri]::EscapeDataString($Tag)+'/'+[uri]::EscapeDataString($AssetName))
     Size=(Get-Item -LiteralPath $path).Length;Sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     ExpiresUtc=$ExpiresUtc.ToUniversalTime().ToString('o')

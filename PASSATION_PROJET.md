@@ -1,3 +1,7 @@
+# Version 1.0.0
+
+Modifier sync/core-version.json pour chaque livraison. La compilation injecte ToolVersion dans les deux scripts pour la dashboard et dans la version Windows de l’EXE pour le pied de fenêtre. La bêta reste classée avec LDLC. Les nouveaux manifestes signés portent ReleaseSeries=2. Installer la première 1.0.0 manuellement, les anciennes versions 2.x refusent une rétrogradation.
+
 # Version affichée dans le pied de fenêtre
 
 La version du fichier EXE est lue une fois au démarrage. En mode script, la version intégrée à la compilation sert de référence. Une révision nulle est masquée. Le numéro a été descendu de 8 unités du canevas pour le rapprocher du bord inférieur.

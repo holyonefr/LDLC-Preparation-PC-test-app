@@ -27,7 +27,14 @@ jobs:
               ./tools/Rebuild-LDLCPreparationPC.ps1 -Source main
               ./tools/Build-LDLCPreparationPCAddonExe.ps1
             }
-            foreach($test in 'Test-PreparationUiLaunch','Test-UiCanvasGeometry','Test-LDLCUIBranding'){
+            $release=(Get-Content sync/core-version.json -Raw | ConvertFrom-Json).ToolVersion
+            foreach($file in Get-ChildItem dist/*.exe){
+              if($file.VersionInfo.FileVersion -ne "$release.0"){throw "Wrong EXE version: $file"}
+            }
+            foreach($file in Get-ChildItem dist/*.ps1){
+              if(!([IO.File]::ReadAllText($file.FullName)).Contains("`$script:LDLCTelemetryToolVersion = '$release'")){throw "Wrong dashboard version: $file"}
+            }
+            foreach($test in 'Test-PreparationAutoUpdate','Test-PreparationUiLaunch','Test-UiCanvasGeometry','Test-LDLCUIBranding'){
               if(!(Test-Path "tools/$test.ps1")){continue}
               $output=& powershell -STA -NoProfile -File "tools/$test.ps1" 2>&1
               if($LASTEXITCODE){throw "$test $output"}
@@ -35,6 +42,7 @@ jobs:
             }
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -u -- dist
             git add -f artifacts/preview/ui-preview.png
             git commit -m 'Save native preview of the version footer [skip ci]'
             git push origin HEAD:refs/heads/codex/ui-version-auto

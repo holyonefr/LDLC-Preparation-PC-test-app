@@ -60,7 +60,7 @@ $accepted=Start-PreparationAutoUpdate
         $target=Join-Path $directory $(if($case -eq 'migrate'){'AllInApp-LDLC-1.0.0.exe'}else{"portable's old.exe"})
         Copy-Item -LiteralPath $(if($case -eq 'migrate'){$new}else{$old}) -Destination $target
         [IO.File]::WriteAllText((Join-Path $directory 'settings.json'),'keep')
-        $m=@{SchemaVersion=1;Edition=$(if($case -eq 'wrong-edition'){'NUMERIKS'}else{'LDLC'});Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';ExpiresUtc=[datetime]::UtcNow.AddDays(1).ToString('o');Sha256=$newHash;Size=(Get-Item -LiteralPath $new).Length;Url='https://github.com/holyonefr/All-in-App-Releases/releases/download/test/new.exe'}
+        $m=@{SchemaVersion=1;ReleaseSeries=2;Edition=$(if($case -eq 'wrong-edition'){'NUMERIKS'}else{'LDLC'});Repository='holyonefr/LDLC-Preparation';Version='9.0.0.0';ExpiresUtc=[datetime]::UtcNow.AddDays(1).ToString('o');Sha256=$newHash;Size=(Get-Item -LiteralPath $new).Length;Url='https://github.com/holyonefr/All-in-App-Releases/releases/download/test/new.exe'}
         $bytes=[Text.Encoding]::UTF8.GetBytes(($m|ConvertTo-Json -Compress))
         $signature=$rsa.SignData($bytes,'SHA256');if($case -eq 'bad-signature'){$signature[0]=$signature[0] -bxor 1}
         $envelope=@{Payload=[Convert]::ToBase64String($bytes);Signature=[Convert]::ToBase64String($signature)}|ConvertTo-Json -Compress

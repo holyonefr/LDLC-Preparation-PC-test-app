@@ -6,12 +6,19 @@ function Assert($Condition,[string]$Message) { if (-not $Condition) { throw $Mes
 function Reject([scriptblock]$Action,[string]$Message) { $failed=$false; try { & $Action | Out-Null } catch { $failed=$true }; Assert $failed $Message }
 $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider(3072)
 $identity=[pscustomobject]@{Edition='LDLC';Repository='holyonefr/LDLC-Preparation';PublicKeyXml=$rsa.ToXmlString($false)}
-$m=@{SchemaVersion=1;Edition='LDLC';Repository=$identity.Repository;Version='9.0.0.0';ExpiresUtc=[datetime]::UtcNow.AddDays(1).ToString('o');Sha256=('a'*64);Size=1024;Url='https://github.com/holyonefr/LDLC-Preparation/releases/download/v9/app.exe'}
+$m=@{SchemaVersion=1;ReleaseSeries=2;Edition='LDLC';Repository=$identity.Repository;Version='9.0.0.0';ExpiresUtc=[datetime]::UtcNow.AddDays(1).ToString('o');Sha256=('a'*64);Size=1024;Url='https://github.com/holyonefr/LDLC-Preparation/releases/download/v9/app.exe'}
 function Sign($Payload) {
     $bytes=[Text.Encoding]::UTF8.GetBytes(($Payload|ConvertTo-Json -Compress))
     return (@{Payload=[Convert]::ToBase64String($bytes);Signature=[Convert]::ToBase64String($rsa.SignData($bytes,'SHA256'))}|ConvertTo-Json -Compress)
 }
 try {
+    $legacy=$m.Clone()
+    $legacy.Remove('ReleaseSeries')
+    $legacy.Version='2.7.8.0'
+    Assert ($null -eq (Read-PreparationSignedUpdate (Sign $legacy) $identity ([version]'1.0.0.0'))) 'Legacy series offered after reset'
+    $next=$m.Clone()
+    $next.Version='1.0.1.0'
+    Assert ((Read-PreparationSignedUpdate (Sign $next) $identity ([version]'1.0.0.0')).Version -eq '1.0.1.0') 'Next patch refused'
     $good=Sign $m
     Assert ((Get-PreparationVersionedExecutableName 'LDLC' ([version]'9.0.0.0')) -ceq 'AllInApp-LDLC-9.0.0.exe') 'Official filename mismatch'
     Assert ((Read-PreparationSignedUpdate $good $identity ([version]'1.0')).Version -eq '9.0.0.0') 'Valid signature refused'

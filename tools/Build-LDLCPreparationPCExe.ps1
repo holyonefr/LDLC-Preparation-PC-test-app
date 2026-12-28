@@ -1,6 +1,6 @@
 ﻿param(
     [string]$OutputPath,
-    [string]$Version = '2.6.0.0',
+    [string]$Version,
     [string]$ReleaseBundlePath,
     [string]$SigningThumbprint,
     [switch]$RequireSignature
@@ -12,11 +12,12 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'PreparationDelivery.Common.ps1')
 $delivery = Get-PreparationDelivery $root
 $coreVersionPath = Join-Path $root 'sync\core-version.json'
-if (-not $PSBoundParameters.ContainsKey('Version') -and (Test-Path -LiteralPath $coreVersionPath)) {
+if (Test-Path -LiteralPath $coreVersionPath) {
     $coreVersion = (Get-Content -LiteralPath $coreVersionPath -Raw | ConvertFrom-Json).ToolVersion
     if ($coreVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Version du coeur partage invalide.' }
+    if ($Version -and $Version -notin @($coreVersion, "$coreVersion.0")) { throw 'Version EXE incompatible avec sync/core-version.json.' }
     $Version = $coreVersion + '.0'
-}
+} else { throw 'sync/core-version.json introuvable.' }
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = $delivery.ExecutablePath
 }

@@ -169,3 +169,14 @@ assert.equal(brandHelpers.api.applicationLabel('LDLC_PREPARATION_PC'), 'All In A
 console.log('OK LDLC/Numeriks persistent classification and client labels; ADDON preserved.');
 
 module.exports = { api, context, sheets, book, send, find, plain };
+
+const releaseVersion = JSON.parse(fs.readFileSync(path.join(__dirname, '../sync/core-version.json'), 'utf8')).ToolVersion;
+for (const [edition, source] of Object.entries({ LDLC: 'LDLC_PREPARATION_PC', BETA: 'LDLC_PREPARATION_PC', ADDON: 'LDLC_PREPARATION_ADDON', NUMERIKS: 'NUMERIKS_PREPARATION_PC' })) {
+  const id = 'release-' + edition;
+  send({ ...start(id), ApplicationSource: source, ToolVersion: releaseVersion });
+  send({ RunId: id, Sequence: 2, Status: 'success', IsFinal: true });
+  const row = api.dashboardRuns_([find(id)])[0];
+  assert.equal(row.version, releaseVersion);
+  assert.equal(row.applicationSource, source);
+}
+console.log('OK dashboard version', releaseVersion);

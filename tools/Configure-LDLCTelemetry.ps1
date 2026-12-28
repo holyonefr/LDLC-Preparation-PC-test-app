@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ApiKey,
 
-    [string]$ToolVersion = '2.5.2',
+    [string]$ToolVersion = (Get-Content (Join-Path $PSScriptRoot '../sync/core-version.json') -Raw | ConvertFrom-Json).ToolVersion,
 
     [switch]$DisableSuccessfulRunTelemetry,
 

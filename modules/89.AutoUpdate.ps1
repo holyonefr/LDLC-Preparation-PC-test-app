@@ -18,6 +18,8 @@ function Read-PreparationSignedUpdate {
     } finally { $rsa.Dispose() }
     $m = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
     if ($m.SchemaVersion -ne 1 -or $m.Edition -cne $Identity.Edition -or $m.Repository -cne $Identity.Repository) { throw 'Edition ou depot de mise a jour incorrect.' }
+    # Pre-reset manifests (including 2.7.8) belong to the previous numbering series.
+    if (-not $m.PSObject.Properties['ReleaseSeries'] -or $m.ReleaseSeries -ne 2) { return $null }
     if ([version]$m.Version -lt $CurrentVersion -or ([version]$m.Version -eq $CurrentVersion -and -not $IncludeCurrent)) { return $null }
     if ([datetime]::Parse($m.ExpiresUtc).ToUniversalTime() -le [datetime]::UtcNow) { throw 'Manifeste expire.' }
     if ($m.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [long]$m.Size -lt 1024 -or [long]$m.Size -gt 134217728) { throw 'Empreinte ou taille invalide.' }
