@@ -1,6 +1,6 @@
 # Version affichée dans le pied de fenêtre
 
-La version du fichier EXE est lue une fois au démarrage. En mode script, la version intégrée à la compilation sert de référence. Une révision nulle est masquée.
+La version du fichier EXE est lue une fois au démarrage. En mode script, la version intégrée à la compilation sert de référence. Une révision nulle est masquée. Le numéro a été descendu de 8 unités du canevas pour le rapprocher du bord inférieur.
 
 # Candidat transversal du 14 décembre 2026
 

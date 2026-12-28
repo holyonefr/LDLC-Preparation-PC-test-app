@@ -1182,7 +1182,7 @@ function Draw-LDLCVersionOverlay {
     $format.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
 
     $versionBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 215, 235, 255))
-    $versionText = New-Object System.Drawing.RectangleF((Convert-X 58), (Convert-Y 720), (Convert-X 235), (Convert-Y 28))
+    $versionText = New-Object System.Drawing.RectangleF((Convert-X 58), (Convert-Y 728), (Convert-X 235), (Convert-Y 28))
 
     Draw-LDLCTextWithShadow -Graphics $Graphics -Text $script:LDLCAppVersionLabel -Font $versionFont -Brush $versionBrush -Bounds $versionText -Format $format -ShadowAlpha 180
 
