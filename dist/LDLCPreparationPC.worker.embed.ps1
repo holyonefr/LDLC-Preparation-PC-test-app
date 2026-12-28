@@ -1163,7 +1163,7 @@ function Restore-PowerSettings {
 # They are intentionally embedded so the compiled exe can report issues from any PC.
 $script:LDLCTelemetryEndpointUrl = 'https://script.google.com/macros/s/AKfycbwYe2r5-y8HeyfLjslbq7wI2BdFH0sj7TLJQSiUyeRdt_z7yytyTKsPQPPcT0HUcAci3g/exec'
 $script:LDLCTelemetryApiKey = 'LDLC-PrepTool-2026-ea2653c3d8f94cad9bbe4a2fa6fe8e18'
-$script:LDLCTelemetryToolVersion = '2.7.8'
+$script:LDLCTelemetryToolVersion = '1.0.0'
 $script:LDLCTelemetrySource = 'LDLCPreparationPC'
 $script:LDLCTelemetryApplicationSource = 'LDLC_PREPARATION_PC'
 $script:LDLCTelemetryEdition = 'LDLC'
@@ -11851,6 +11851,8 @@ function Read-PreparationSignedUpdate {
     } finally { $rsa.Dispose() }
     $m = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop
     if ($m.SchemaVersion -ne 1 -or $m.Edition -cne $Identity.Edition -or $m.Repository -cne $Identity.Repository) { throw 'Edition ou depot de mise a jour incorrect.' }
+    # Pre-reset manifests (including 2.7.8) belong to the previous numbering series.
+    if (-not $m.PSObject.Properties['ReleaseSeries'] -or $m.ReleaseSeries -ne 2) { return $null }
     if ([version]$m.Version -lt $CurrentVersion -or ([version]$m.Version -eq $CurrentVersion -and -not $IncludeCurrent)) { return $null }
     if ([datetime]::Parse($m.ExpiresUtc).ToUniversalTime() -le [datetime]::UtcNow) { throw 'Manifeste expire.' }
     if ($m.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or [long]$m.Size -lt 1024 -or [long]$m.Size -gt 134217728) { throw 'Empreinte ou taille invalide.' }
@@ -12778,7 +12780,18 @@ $script:stopFileCreated = $false
 $script:forceStopDone = $false
 $script:gracefulStopTimeoutSeconds = 8
 $script:closeAfterForceSeconds = 10
-$script:LDLCAppVersionLabel = 'Version 1.0'
+function Get-LDLCAppVersionLabel {
+    # The build injects the shared release version for script previews.
+    $value = $script:LDLCTelemetryToolVersion
+    if (Test-LDLCRunningAsExecutable) {
+        try {
+            $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Get-LDLCEntryPointPath))
+            if ($info.FileVersion) { $value = $info.FileVersion }
+        } catch { } # Keep the embedded version when file metadata is unavailable.
+    }
+    return 'Version ' + ($value -replace '^(\d+\.\d+\.\d+)\.0$', '$1')
+}
+$script:LDLCAppVersionLabel = Get-LDLCAppVersionLabel
 
 function Convert-X {
     param([int]$Value)
@@ -13737,7 +13750,7 @@ function Draw-LDLCVersionOverlay {
     $format.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
 
     $versionBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 215, 235, 255))
-    $versionText = New-Object System.Drawing.RectangleF((Convert-X 58), (Convert-Y 720), (Convert-X 235), (Convert-Y 28))
+    $versionText = New-Object System.Drawing.RectangleF((Convert-X 58), (Convert-Y 728), (Convert-X 235), (Convert-Y 28))
 
     Draw-LDLCTextWithShadow -Graphics $Graphics -Text $script:LDLCAppVersionLabel -Font $versionFont -Brush $versionBrush -Bounds $versionText -Format $format -ShadowAlpha 180
 
