@@ -1083,3 +1083,7 @@ Les quatre éditions partagent les modules 88/89. Clé publique officielle inté
 ## 1.0.1 GPU
 
 NVIDIA App et pilotes, AMD Adrenalin. Trois tentatives de transfert au maximum, suivi en octets, validation des versions. Sur portable AMD, exiger un identifiant SUBSYS exact dans les INF. Tests isoles dans tools/Test-LDLCGpuTransfers.ps1 et Test-LDLCAmdUpdateRegression.ps1. Installation physique sur GPU a valider.
+
+## 1.0.2
+
+Fenêtre de mise à jour 600 × 300 à 96 DPI, limitée à 60 % de la zone disponible. Les boutons sont redessinés en entier dès l’ouverture et à la sortie du pointeur.

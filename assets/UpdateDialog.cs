@@ -107,8 +107,8 @@ public sealed class AllInAppUpdateDialog : Form
         Invalidate();
     }
     public static Size Fit(float dpi,Size area) {
-        double s=Math.Min(dpi/96.0,Math.Min((area.Width-24)/1000.0,(area.Height-24)/500.0));
-        int h=Math.Max(1,(int)(500*s));
+        double s=Math.Min(0.60*dpi/96.0,Math.Min(area.Width*0.60/1000.0,area.Height*0.60/500.0));
+        int h=Math.Max(1,(int)Math.Floor(500*s+0.000001));
         return new Size(h*2,h);
     }
     public static string DisplayVersion(string value) {
@@ -144,6 +144,7 @@ public sealed class AllInAppUpdateDialog : Form
         FormClosing+=delegate(object sender,FormClosingEventArgs e) {
             if(!closing && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; if(close.Enabled) Choose("close"); }
         };
+        Shown+=delegate { Arrange(); Refresh(); };
         Resize+=delegate { Arrange(); };
         frame.Tick+=delegate { Tick(); };
         Arrange();
@@ -159,23 +160,56 @@ public sealed class AllInAppUpdateDialog : Form
     }
     sealed class SurfaceButton : Button {
         public Action<Graphics,bool> Render;
-        public SurfaceButton() { SetStyle(ControlStyles.SupportsTransparentBackColor|ControlStyles.UserPaint,true); BackColor=Color.Transparent; }
-        protected override void OnPaint(PaintEventArgs e) { Render(e.Graphics,ClientRectangle.Contains(PointToClient(Cursor.Position)) || (Focused && ShowFocusCues)); }
+        bool hovered;
+        public SurfaceButton() {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            UseVisualStyleBackColor=false;
+            BackColor=Rgb(0x071633);
+        }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered=true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered=false; Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { hovered=false; base.OnEnabledChanged(e); Invalidate(); }
+        // A themed Button can skip OnPaintBackground on its first WM_PAINT.
+        // Paint a complete opaque frame, even when the previous buffer is black.
+        protected override void OnPaintBackground(PaintEventArgs e) {}
+        protected override void OnPaint(PaintEventArgs e) {
+            var owner=Parent as AllInAppUpdateDialog;
+            if(Width<1 || Height<1) return;
+            using(var pixels=new Bitmap(Width,Height))
+            using(var g=Graphics.FromImage(pixels)) {
+                g.Clear(BackColor);
+                if(owner!=null && owner.scale>0 && Render!=null) {
+                    var saved=g.Save();
+                    g.TranslateTransform(-Left,-Top);
+                    owner.OnPaintBackground(new PaintEventArgs(g,Bounds));
+                    g.Restore(saved);
+                    Render(g,Enabled && ((hovered && ClientRectangle.Contains(PointToClient(Cursor.Position))) || (TabStop && Focused && ShowFocusCues)));
+                }
+                e.Graphics.DrawImageUnscaled(pixels,0,0);
+            }
+        }
     }
     Button Make(string name,string title,EventHandler click) {
         var b=new SurfaceButton {Name=name,Text=title,ForeColor=Color.White};
         b.Click+=click;
+        b.TabStop=!name.EndsWith("Window");
         b.Render=delegate(Graphics g,bool hot) {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.ScaleTransform(scale,scale);
             float w=b.Width/scale,h=b.Height/scale;
             if(name.EndsWith("Window")) {
-                if(hot) using(var hover=new SolidBrush(Color.FromArgb(50,60,182,251))) g.FillRectangle(hover,0,0,w,h);
+                if(hot) using(var hover=new SolidBrush(b==close ? Rgb(0xc63249) : Rgb(0x183961)))
+                using(var shape=Round(new RectangleF(2,2,w-4,h-4),7)) g.FillPath(hover,shape);
                 g.TranslateTransform(w/2,h/2);
                 using(var p=new Pen(Color.White,2.7f)) {
-                    if(b==minimize) g.DrawLine(p,-9,0,9,0);
-                    else if(b==maximize) g.DrawRectangle(p,-8,-8,16,16);
+                    if(name=="MinimizeWindow") g.DrawLine(p,-9,0,9,0);
+                    else if(name=="MaximizeWindow" && WindowState==FormWindowState.Maximized) {
+                        g.DrawRectangle(p,-9,-5,14,14);
+                        g.DrawLines(p,new[]{new Point(-5,-8),new Point(-5,-9),new Point(9,-9),new Point(9,5),new Point(8,5)});
+                    }
+                    else if(name=="MaximizeWindow") g.DrawRectangle(p,-8,-8,16,16);
                     else { g.DrawLine(p,-8,-8,8,8); g.DrawLine(p,8,-8,-8,8); }
                 }
                 return;
@@ -183,7 +217,7 @@ public sealed class AllInAppUpdateDialog : Form
             var rect=new RectangleF(1,1,w-2,h-2);
             using(var path=Round(rect,13))
             using(var fill=Gradient(rect,b==launch?75f:60f,b==launch?0x02b9ed:0x00a9ef,0x0861e1,0x0437a5))
-            using(var dark=new SolidBrush(Color.FromArgb(80,8,22,43)))
+            using(var dark=new SolidBrush(Color.FromArgb(202,8,22,43)))
             using(var pen=new Pen(hot?Color.White:Rgb(b==later?0x9bb9ed:0x21d8f8),2)) {
                 g.FillPath(b==later?(Brush)dark:fill,path); g.DrawPath(pen,path);
             }
@@ -198,10 +232,10 @@ public sealed class AllInAppUpdateDialog : Form
         if(WindowState==FormWindowState.Minimized || ClientSize.Width<1 || ClientSize.Height<1) return;
         scale=Math.Min(ClientSize.Width/1000f,ClientSize.Height/500f);
         dx=(ClientSize.Width-1000*scale)/2; dy=(ClientSize.Height-500*scale)/2;
-        update.Bounds=Box(128,355.5f,460,69); later.Bounds=Box(611,355.5f,263,69);
+        update.Bounds=Box(128,355.5f,460,69); later.Bounds=Box(failed && later.Text=="Fermer" ? 368.5f : 611,355.5f,263,69);
         launch.Bounds=Box(342,355.2f,316,70);
-        minimize.Bounds=Box(785,-dy/scale+5,50,50);
-        maximize.Bounds=Box(857,-dy/scale+5,50,50); close.Bounds=Box(937,-dy/scale+5,50,50);
+        minimize.Bounds=Box(806-dx/scale,-dy/scale+5,50,50);
+        maximize.Bounds=Box(870-dx/scale,-dy/scale+5,50,50); close.Bounds=Box(934-dx/scale,-dy/scale+5,50,50);
         using(var path=Round(ClientRectangle,17.5f*scale)) Region=WindowState==FormWindowState.Maximized?null:new Region(path);
         Invalidate(true);
     }
@@ -265,7 +299,7 @@ public sealed class AllInAppUpdateDialog : Form
         var g=e.Graphics; var save=g.Save();
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        g.Clear(BackColor); g.DrawImage(artwork,Box(0,0,1000,500));
+        using(var bg=new SolidBrush(BackColor)) g.FillRectangle(bg,ClientRectangle); g.DrawImage(artwork,Box(0,0,1000,500));
         g.TranslateTransform(dx,dy); g.ScaleTransform(scale,scale);
         float top=-dy/scale,left=-dx/scale;
         var header=new RectangleF(left,top,Width/scale,60);
@@ -273,16 +307,16 @@ public sealed class AllInAppUpdateDialog : Form
         using(var p=new Pen(Rgb(0x245598),1.6f)) g.DrawLine(p,left,top+59,1000-left,top+59);
         using(var font=new Font("Segoe UI",25.5f,GraphicsUnit.Pixel)) g.DrawString(Text,font,Brushes.White,28,top+12);
         var tag="Version installée : "+installed;
-        var badge=new RectangleF(24,70,Math.Max(178,tag.Length*6.3f+20),30);
+        var badge=new RectangleF(24,70,Math.Max(210,tag.Length*7.3f+20),30);
         using(var path=Round(badge,6.5f))
         using(var b=new SolidBrush(Color.FromArgb(176,5,25,56)))
         using(var p=new Pen(Rgb(0x5289b4))) { g.FillPath(b,path); g.DrawPath(p,path); }
-        Write(g,tag,badge,13.5f,Rgb(0xd4efff),true);
+        Write(g,tag,badge,17f,Rgb(0xd4efff),true);
         DrawDownload(g);
         Write(g,status,new RectangleF(105,274.5f,790,50.5f),failed?23:33.8f,Color.White,true);
         if(!running && launch!=null) {
             var button=launch.Visible?new RectangleF(342,355.2f,316,70):new RectangleF(128,355.5f,460,69);
-            Glow(g,button,13);
+            if(update.Visible || launch.Visible) Glow(g,button,13);
         }
         if(running) {
             var r=new RectangleF(129.56f,364.35f,740.88f,52.8f);
