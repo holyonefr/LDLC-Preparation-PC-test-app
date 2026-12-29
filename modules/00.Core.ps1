@@ -151,49 +151,13 @@ function Get-LDLCProjectRoot {
     return (Get-Location).Path
 }
 
-function Get-LDLCWritableRuntimeRoot {
-    $candidates = New-Object System.Collections.Generic.List[string]
-
-    if (-not [string]::IsNullOrWhiteSpace($env:ProgramData)) {
-        [void]$candidates.Add((Join-Path $env:ProgramData 'LDLCPreparationPC'))
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-        [void]$candidates.Add((Join-Path $env:LOCALAPPDATA 'LDLCPreparationPC'))
-    }
-
-    foreach ($candidate in ($candidates | Select-Object -Unique)) {
-        if ([string]::IsNullOrWhiteSpace($candidate)) {
-            continue
-        }
-
-        try {
-            if (-not (Test-Path -LiteralPath $candidate)) {
-                New-Item -ItemType Directory -Path $candidate -Force | Out-Null
-            }
-
-            $probePath = Join-Path $candidate ('.write-test-' + [guid]::NewGuid().ToString('N'))
-            try {
-                [System.IO.File]::WriteAllText($probePath, 'LDLC')
-            }
-            finally {
-                Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue
-            }
-
-            return $candidate
-        }
-        catch {}
-    }
-
-    return $null
-}
-
 function Get-LDLCEmbeddedAssetRoot {
     if (-not [string]::IsNullOrWhiteSpace($script:LDLCEmbeddedAssetRoot)) {
         return $script:LDLCEmbeddedAssetRoot
     }
 
-    return Get-LDLCWritableRuntimeRoot
+    if (Get-Command Get-LDLCWritableRuntimeRoot -ErrorAction SilentlyContinue) { return Get-LDLCWritableRuntimeRoot }
+    return $null
 }
 
 function Get-LDLCRuntimeRoot {

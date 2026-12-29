@@ -168,37 +168,31 @@ function Resolve-LDLCNvidiaDriverOfficialSources {
     $professional = [bool]$Context.Professional
     $lookupName = ConvertTo-LDLCNvidiaLookupName -Name $gpuName
     $deviceId = ''
-    if ($pnpDeviceId -match '(?i)DEV_([0-9A-F]{4})') {
+    if ($pnpDeviceId -match '^PCI\\VEN_10DE&DEV_([0-9A-F]{4})(?:&|$)') {
         $deviceId = $Matches[1]
+    } elseif ($pnpDeviceId -match '^PCI\\VEN_(?!10DE)') {
+        throw 'Identifiant PCI incompatible avec NVIDIA.'
     }
 
+    # Never choose a different Ti, Super, laptop or desktop variant by substring.
     $product = $null
-    if (-not [string]::IsNullOrWhiteSpace($lookupName) -and $lookupName -notmatch 'microsoft basic display') {
-        [xml]$catalog = (Invoke-LDLCGpuRequest "Catalogue NVIDIA" { Invoke-WebRequest `
-            -Uri 'https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3' `
-            -UseBasicParsing `
-            -TimeoutSec 60 -ErrorAction Stop }).Content
-
-        $entries = @($catalog.LookupValueSearch.LookupValues.LookupValue)
-        $product = $entries |
-            Where-Object { (ConvertTo-LDLCNvidiaLookupName -Name ([string]$_.Name)) -eq $lookupName } |
-            Select-Object -First 1
-
-        if (-not $product) {
-            $product = $entries |
-                Where-Object {
-                    $candidate = ConvertTo-LDLCNvidiaLookupName -Name ([string]$_.Name)
-                    -not [string]::IsNullOrWhiteSpace($candidate) -and
-                    ($lookupName.Contains($candidate) -or $candidate.Contains($lookupName))
-                } |
-                Sort-Object { ([string]$_.Name).Length } -Descending |
-                Select-Object -First 1
+    if ($lookupName -and $lookupName -notmatch 'microsoft basic display') {
+        try {
+            [xml]$catalog = (Invoke-LDLCGpuRequest 'Catalogue NVIDIA' {
+                Invoke-WebRequest -Uri 'https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3' -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+            }).Content
+            $exact = @($catalog.LookupValueSearch.LookupValues.LookupValue | Where-Object {
+                (ConvertTo-LDLCNvidiaLookupName -Name ([string]$_.Name)) -eq $lookupName -and
+                [string]$_.ParentID -match '^\d+$' -and [string]$_.Value -match '^\d+$'
+            })
+            if ($exact.Count -eq 1) { $product=$exact[0] }
+        } catch {
+            if ((Get-Command Test-LDLCStopRequestError -ErrorAction SilentlyContinue) -and (Test-LDLCStopRequestError $_)) { throw }
+            if (!$deviceId) { throw }
+            Write-Step 'Catalogue NVIDIA indisponible, recherche par identifiant PCI.'
         }
     }
-
-    if (-not $product -and [string]::IsNullOrWhiteSpace($deviceId)) {
-        throw "GPU NVIDIA absent du catalogue officiel et identifiant DEV indisponible : $gpuName"
-    }
+    if (!$product -and !$deviceId) { throw "Modele NVIDIA non confirme : $gpuName. Aucun choix approximatif." }
 
     $osId = if ([Environment]::OSVersion.Version.Build -ge 22000) { 135 } else { 57 }
     $profiles = if ($professional) {
@@ -243,6 +237,7 @@ function Resolve-LDLCNvidiaDriverOfficialSources {
             continue
         }
 
+        if ([string]$info.Version -notmatch '^\d+\.\d+$') { continue }
         $source = New-LDLCOfficialInstallerSource -Url $downloadUrl -Provider 'NVIDIA officiel'
         Add-Member -InputObject $source -NotePropertyName Version -NotePropertyValue ([string]$info.Version) -Force
         Write-Step "Pilote NVIDIA officiel resolu : $decodedName $($info.Version) pour $gpuName"
@@ -1379,6 +1374,11 @@ function Install-LDLCNvidiaStack {
         Write-Warn "Verification de la derniere version $driverLabel indisponible : $($_.Exception.Message)"
     }
 
+    if ($targetDriverVersion -notmatch '^\d+\.\d+$') {
+        Write-Warn 'Pilote NVIDIA non confirme. Aucun pilote generique impose.'
+        [void](Install-LDLCNvidiaAppIfNeeded -ProgressPercent ($StartPercent + 3))
+        return
+    }
     $installDriver = Test-LDLCForceGpuDriverInstall
     if (-not $installDriver -and -not $currentDriverInfo) {
         $installDriver = $true
@@ -1545,10 +1545,11 @@ function Install-LDLCAmdStack {
     $amdAdapters=@(Get-LDLCGpuAdapters | Where-Object {(Get-LDLCGpuAdapterVendor -Adapter $_) -eq 'AMD'})
     if(-not $amdAdapters.Count){Write-Step 'AMD non applicable : aucun adaptateur graphique AMD present.';return}
     $formFactor=Get-LDLCGpuComputerFormFactor
-    if(-not $formFactor.Known){Write-Step ('AMD Adrenalin ignore : '+$formFactor.Reason);return}
+    if(-not $formFactor.Known){$script:LDLCAmdOem=$true;Write-Step ('AMD Adrenalin ignore : '+$formFactor.Reason);return}
     $deviceIds=@($amdAdapters | ForEach-Object {[string]$_.PNPDeviceID} | Select-Object -Unique)
     if($formFactor.Portable){
         if(@($deviceIds | Where-Object {$_ -notmatch '(?i)^PCI\\VEN_1002&DEV_[0-9A-F]{4}&SUBSYS_[0-9A-F]{8}(?:&|\\|$)'}).Count){
+            $script:LDLCAmdOem=$true
             Write-Step 'AMD portable : identifiant constructeur manquant. Pilote OEM conserve.'
             return
         }
@@ -1591,10 +1592,12 @@ function Install-LDLCAmdStack {
             }
         }
         if(!$selected -and $formFactor.Portable -and $failures.Count -eq $sources.Count -and !($failures | Where-Object {$_ -notlike '*non pris en charge par ce package*'})){
+            $script:LDLCAmdOem=$true
             Write-Warn 'AMD portable : aucun package actuel avec correspondance constructeur exacte. Pilote OEM conserve.'
             return
         }
         if(-not $selected){throw ('Aucun package AMD '+$discovery.Version+' verifie pour tous les GPU : '+($failures -join ' | '))}
+        $script:LDLCCheckAdrenalin=$true
         foreach($target in $targets){Write-Step ('Cible pilote AMD '+$target.PnpDeviceId+' : '+$target.DriverVersion+' (INF du package signe).')}
         $beforeSoftware=Get-LDLCAmdSoftwareInstallation -Refresh
         Write-Step "AMD Adrenalin - installee=$($beforeSoftware.DisplayVersion), cible=$($selected.Version)"
@@ -1643,9 +1646,103 @@ function Install-LDLCAmdStack {
     }
 }
 
+# Intel Arc uses only display drivers already approved for this PCI device by Windows Update.
+function Test-LDLCIntelArc {
+    param($Adapter)
+    return ($Adapter.PNPDeviceID -match '^PCI\\VEN_8086&DEV_[0-9A-F]{4}' -and
+        ($Adapter.Name -match '\bArc\b' -or $Adapter.PNPDeviceID -match 'DEV_(56A[01256]|56B[0123]|E20[BC])(?:&|$)'))
+}
+
+function Install-LDLCArcDisplayDriver {
+    param($Adapter)
+    if ($script:WU_IncludeDrivers -eq $false) { Write-Step 'Intel Arc : pilotes Windows Update desactives.'; return }
+    Stop-IfRequested
+    $lock=New-Object Threading.Mutex($false,'Global\AllInAppWindowsUpdateCommit')
+    $held=$false
+    try {
+        try { $held=$lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+        if (!$held) { throw 'Windows Update occupe.' }
+        $ctx=New-PreparationWindowsUpdateInstallContext
+        if ($ctx.Session.CreateUpdateInstaller().IsBusy) { throw 'Windows Update occupe.' }
+        $result=$ctx.Searcher.Search("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Driver'")
+        if ([int]$result.ResultCode -ne 2) { throw 'Recherche de pilote Intel incomplete.' }
+        $id=([string]$Adapter.PNPDeviceID).Split('\')[1]
+        $candidates=@($result.Updates | Where-Object {
+            $hw=[string]$_.DriverHardwareID
+            $_.DriverClass -eq 'Display' -and $_.DriverProvider -match '\bIntel\b' -and
+            $hw -match '^PCI\\VEN_8086&DEV_[0-9A-F]{4}(?:&SUBSYS_[0-9A-F]{8})?(?:&REV_[0-9A-F]{2})?$' -and
+            ('PCI\'+$id+'&').StartsWith(($hw+'&'),[StringComparison]::OrdinalIgnoreCase)
+        })
+        if (!$candidates.Count) { Write-Step 'Intel Arc : aucun nouveau pilote obligatoire applicable.'; return }
+        if ($candidates.Count -ne 1) { throw 'Plusieurs pilotes Intel applicables. Selection laissee a Windows.' }
+        $update=$candidates[0]
+        Stop-IfRequested
+        if (!$update.EulaAccepted) { $update.AcceptEula() }
+        [void]$ctx.Updates.Add($update)
+        $download=Invoke-LDLCWindowsUpdateDownload -UpdateSession $ctx.Session -Updates $ctx.Updates -Label 'Intel Arc' -ProgressPercent 98
+        if ($download.Updates.Count -ne 1) { throw 'Telechargement Intel incomplet.' }
+        Stop-IfRequested
+        $installed=Invoke-LDLCWindowsUpdateInstall -UpdateSession $ctx.Session -Updates $download.Updates -Label 'Intel Arc' -ProgressPercent 98
+        if ($installed.FailedCount -or [int]$installed.ResultCode -ne 2) { throw 'Installation Intel non confirmee.' }
+        if ($installed.RebootRequired) { $script:PendingReboot=$true; Write-Warn 'Intel Arc : redemarrage requis.' }
+    } finally { if ($held) { $lock.ReleaseMutex() }; $lock.Dispose() }
+}
+
+function Complete-LDLCGpuReview {
+    $script:LDLCGpuSummary=''
+    $devices=@(Get-LDLCGpuAdapters)
+    $arc=@($devices | Where-Object { Test-LDLCIntelArc $_ })
+    foreach ($card in $arc) {
+        try { Install-LDLCArcDisplayDriver $card }
+        catch {
+            if (Test-LDLCStopRequestError $_) { throw }
+            Write-Warn "Intel Arc : $($_.Exception.Message)"
+        }
+    }
+    if ($arc.Count) { $devices=@(Get-LDLCGpuAdapters) }
+    if (!$devices.Count) { Write-Warn 'GPU : aucun adaptateur detecte au controle final.'; return }
+    $drivers=@(Get-LDLCGpuHardwareRecords -ClassName Win32_PnPSignedDriver | Where-Object DeviceClass -eq 'DISPLAY')
+    $summary=New-Object Collections.Generic.List[string]
+    $checked=@{}
+    foreach ($card in $devices) {
+        $vendor=Get-LDLCGpuAdapterVendor $card
+        if (!$vendor -or ($vendor -eq 'Intel' -and !(Test-LDLCIntelArc $card))) { continue }
+        $driver=$drivers | Where-Object { $_.DeviceID -and $_.DeviceID -eq $card.PNPDeviceID } | Select-Object -First 1
+        $provider=@{NVIDIA='NVIDIA';AMD='Advanced Micro Devices|\bAMD\b|\bATI\b';Intel='Intel'}[$vendor]
+        $label="$($card.Name) pilote $($driver.DriverVersion)"
+        if (!$driver -or $driver.IsSigned -ne $true -or $driver.DriverProviderName -notmatch $provider -or
+            !$driver.DriverVersion -or [int]$card.ConfigManagerErrorCode -ne 0) {
+            $label="$label non confirme"
+            Write-Warn "GPU : $label ($vendor)."
+        }
+        [void]$summary.Add($label)
+        if ($checked[$vendor]) { continue }
+        $checked[$vendor]=$true
+        if ($vendor -eq 'NVIDIA' -and (Get-Command Get-LDLCNvidiaAppInstallation -ErrorAction SilentlyContinue)) {
+            $app=Get-LDLCNvidiaAppInstallation -Refresh
+            if (!$app.ExePath -or !$app.DisplayVersion) { Write-Warn 'NVIDIA App absente ou version illisible au controle final.' }
+            else { [void]$summary.Add("NVIDIA App $($app.DisplayVersion)") }
+        }
+        if ($vendor -eq 'AMD' -and $script:LDLCCheckAdrenalin) {
+            $app=Get-LDLCAmdSoftwareInstallation -Refresh
+            $version=[string]$app.DisplayVersion
+            if (!$version -and $app.ExePath) { $version=Get-LDLCFileVersionText -Path $app.ExePath }
+            if (!$app.ExePath -or !$version) { Write-Warn 'AMD Adrenalin absent ou version illisible au controle final.' }
+            else { [void]$summary.Add("Adrenalin $version") }
+        }
+    }
+    if ($script:LDLCAmdOem) { [void]$summary.Add('AMD : pilote constructeur conserve') }
+    if ($summary.Count) {
+        $script:LDLCGpuSummary='GPU : '+($summary -join ' / ')
+        Write-Info $script:LDLCGpuSummary
+    }
+}
+
 function Install-LDLCGpuDriversAndApps {
     param([int]$ProgressPercent = 84)
 
+    $script:LDLCCheckAdrenalin=$false
+    $script:LDLCAmdOem=$false
     Stop-IfRequested
     Write-Section "PILOTES GPU"
     Write-ProgressFile $ProgressPercent "Détection GPU et préparation des pilotes"
@@ -1673,6 +1770,7 @@ function Install-LDLCGpuDriversAndApps {
         $vendor = Get-LDLCGpuAdapterVendor -Adapter $gpu
 
         if ($vendor -eq 'Intel') {
+            if (Test-LDLCIntelArc $gpu) { Write-Step "Intel Arc : controle apres Windows Update."; continue }
             Write-Step "GPU integre ignore : $($gpu.Name)"
             continue
         }
@@ -1709,7 +1807,12 @@ function Install-LDLCGpuDriversAndApps {
     Write-Host " | |__| | |__| | |_| |" -ForegroundColor Blue
     Write-Host "  \_____|\____/ \___/ " -ForegroundColor Blue
 
-    if ($nvidiaGpuNames.Count -gt 0) {
+    if (@($nvidiaGpuNames | Select-Object -Unique).Count -gt 1) {
+        Write-Warn 'Plusieurs modeles NVIDIA distincts. Selection du pilote laissee a Windows Update.'
+        [void](Install-LDLCNvidiaAppIfNeeded -ProgressPercent ($ProgressPercent + 3))
+    }
+    elseif ($nvidiaGpuNames.Count -gt 0) {
+        try {
         $gpuName = ($nvidiaGpuNames | Select-Object -Unique) -join ', '
         $pnpDeviceId = $nvidiaGpuPnpIds | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1
 
@@ -1720,6 +1823,10 @@ function Install-LDLCGpuDriversAndApps {
         else {
             Write-Ok "GPU NVIDIA grand public detecte : installation NVIDIA Game Ready Driver"
             Install-LDLCNvidiaStack -StartPercent $ProgressPercent -GpuName $gpuName -PnpDeviceId $pnpDeviceId
+        }
+        } catch {
+            if (Test-LDLCStopRequestError $_) { throw }
+            Write-Warn "NVIDIA non confirme : $($_.Exception.Message)"
         }
     }
     if ($amdGpuNames.Count -gt 0) {

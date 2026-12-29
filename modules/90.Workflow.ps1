@@ -351,6 +351,7 @@ function Invoke-LDLCSecurityCleanupIsolated {
 }
 
 function Invoke-LDLCPreparation {
+    $script:LDLCGpuSummary=''
     Start-PreparationCompletionTracking
     $script:LDLCWorkflowStatus = 'running'
     $script:LDLCWorkflowCompleted = $false
@@ -544,7 +545,14 @@ function Invoke-LDLCPreparation {
         # La demande native reste asynchrone pendant les installations ; la fin
         # est controlee via WUA avant toute validation finale.
         $script:LDLCWorkflowStatus = if ($wuLaunch -and $wuLaunch.Started) { 'success' } else { 'failed' }
-        if ($script:LDLCWorkflowStatus -ne 'failed') { Wait-PreparationWindowsUpdateCompletion }
+        if ($script:LDLCWorkflowStatus -ne 'failed') {
+            Wait-PreparationWindowsUpdateCompletion
+            try { Complete-LDLCGpuReview }
+            catch {
+                if (Test-LDLCStopRequestError $_) { throw }
+                Write-Warn "Controle GPU final non confirme : $($_.Exception.Message)"
+            }
+        }
         Confirm-PreparationDefaultApplications -Applications @('Chrome','Adobe')
         $checkedStatus = Complete-PreparationChecks
         if ($script:LDLCWorkflowStatus -ne 'failed') { $script:LDLCWorkflowStatus = $checkedStatus }

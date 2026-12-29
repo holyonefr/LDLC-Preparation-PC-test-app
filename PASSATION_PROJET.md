@@ -1,3 +1,11 @@
+# 1.0.4 — GPU et maintenance
+
+Avant de créer les manifestes, le poste Windows de publication peut utiliser tools/Sign-PreparationRelease.ps1 avec un certificat de signature de code approuvé, son empreinte et le serveur d’horodatage de l’autorité. Sans certificat, seule la signature des manifestes est disponible. Ne jamais déposer la clé privée dans Git.
+
+La recherche NVIDIA utilise un modèle exact unique ou le périphérique PCI. La fin de préparation vérifie les pilotes signés par périphérique et indique les versions dans le dernier message de la dashboard. Intel Arc utilise les pilotes d’affichage obligatoires et compatibles de Windows Update. Aucun panneau supplémentaire n’est demandé. Lancer tools/Test-GpuReview.ps1 avant livraison. La signature des manifestes et la signature Authenticode de l’éditeur sont indépendantes.
+
+Le fond v2 est l’unique source des deux noms de fichiers du fond LDLC à l’exécution.
+
 # Version 1.0.0
 
 Modifier sync/core-version.json pour chaque livraison. La compilation injecte ToolVersion dans les deux scripts pour la dashboard et dans la version Windows de l’EXE pour le pied de fenêtre. La bêta reste classée avec LDLC. Les nouveaux manifestes signés portent ReleaseSeries=2. Installer la première 1.0.0 manuellement, les anciennes versions 2.x refusent une rétrogradation.

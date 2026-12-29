@@ -71,6 +71,7 @@ function Get-LDLCWidgetsTaskbarState { [pscustomobject]@{Disabled=$true} }
 function Enable-DesktopSystemIcons {}
 function Invoke-LDLCVendorUtility {} # Separate beta integration suite tests this step.
 function Install-LDLCGpuDriversAndApps {}
+function Complete-LDLCGpuReview { $script:LDLCGpuSummary='GPU : test 32.1.2.3' } # Dedicated GPU fixtures cover final driver state.
 function Remove-LDLCOemAndSecurityTrials {}
 function Remove-LDLCMicrosoftOffice {}
 function Invoke-LDLCChromeTaskbarPinBeforeWindowsUpdate {}
@@ -157,6 +158,7 @@ try {
         Invoke-LDLCPreparation | Out-Null
         $run=$script:Final.Run
         $expected=switch($caseName){'antivirus_refuse' {'failed'} 'antivirus_arret' {'stopped'} 'erreur' {'failed'} 'erreur_hors_ligne' {'failed'} 'avertissement' {'warning'} 'delai' {if ($script:TriggerOnly) {'success'} else {'timeout'}} 'echec_lancement_windows_update' {'failed'} 'fermeture_anticipee' {'stopped'} default {'success'}}
+        if ($expected -eq 'success') { Check ($run.LastMessage -like '*GPU : test 32.1.2.3*') 'GPU summary absent from dashboard payload' }
         Check ($run.Status -eq $expected) "$caseName : statut $expected (observe $($run.Status))"
         Check ([bool]$run.IsFinal -and [bool]$run.FinishedAt) "$caseName : resultat final explicite"
         Check ($run.CompletionConfirmed -eq ($expected -in @('success','warning'))) "$caseName : preuve de fin exacte"

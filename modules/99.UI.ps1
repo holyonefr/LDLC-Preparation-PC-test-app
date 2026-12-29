@@ -74,17 +74,6 @@ function Get-LDLCUIRuntimeRoot {
     return $runtimeRoot
 }
 
-function Remove-LDLCUILegacyRuntimeFiles {
-    foreach ($legacyPath in @(
-        'C:\LDLC_PROGRESS.txt',
-        'C:\LDLC_WORKER_LAUNCH.log',
-        'C:\LDLC_WORKER_ERROR.log',
-        'C:\LDLC_STOP'
-    )) {
-        Remove-Item -LiteralPath $legacyPath -Force -ErrorAction SilentlyContinue
-    }
-}
-
 function Resolve-LDLCUIAssetPath {
     param([Parameter(Mandatory = $true)][string[]]$RelativePaths)
 
@@ -133,7 +122,7 @@ $installScript = Join-Path $base 'install.ps1'
 $script:runtimeRoot = Get-LDLCUIRuntimeRoot
 $script:progressFile = Join-Path $script:runtimeRoot 'LDLC_PROGRESS.txt'
 $script:stopFile = Join-Path $script:runtimeRoot 'LDLC_STOP'
-Remove-LDLCUILegacyRuntimeFiles
+if (Get-Command Remove-LDLCLegacyRuntimeFiles -ErrorAction SilentlyContinue) { Remove-LDLCLegacyRuntimeFiles }
 
 if ([string]::IsNullOrWhiteSpace($bgPath) -or -not (Test-Path $bgPath)) {
     [System.Windows.Forms.MessageBox]::Show("UI_Background.v2.png introuvable dans $base ou dans le dossier d'extraction.")
