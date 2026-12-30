@@ -57,7 +57,15 @@ try {
             $form.ClientSize = New-Object Drawing.Size 399, 183
             $changed = Update-LDLCMainUiLayout $form $picture $overlay $button $source -WorkingArea $area -DisplayDpi $dpi
             $expectedWidth = @{3840=1280; 2560=1024; 1920=768; 1366=546; 1024=481}[$area.Width]
-            Assert-True ($form.ClientSize.Width -eq $expectedWidth) "Unexpected compact width for $area at $dpi DPI."
+            $target = Get-LDLCMainUiSize $area $source.Size
+            Assert-True ($target.Width -eq $expectedWidth) "Unexpected compact target for $area at $dpi DPI."
+            # The real Win32 desktop may be smaller than the synthetic monitor under test.
+            $desktop = [Windows.Forms.SystemInformation]::VirtualScreen
+            if ($target.Width -le $desktop.Width -and $target.Height -le $desktop.Height) {
+                Assert-True ($form.ClientSize -eq $target) "Expected $target for $area at $dpi DPI, got $($form.ClientSize)."
+            } else {
+                Assert-True ($form.ClientSize.Width -le $target.Width -and $form.ClientSize.Height -le $target.Height) 'Native size constraint enlarged the requested window.'
+            }
             Assert-True $changed 'Display changes must rebuild the layout.'
             Assert-True ($form.ClientSize -eq $picture.Image.Size) 'Image and window size differ: uncovered strip possible.'
             Assert-True ($picture.Bounds -eq $form.ClientRectangle) 'Picture does not fill the window.'
