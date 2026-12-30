@@ -155,6 +155,44 @@ try {
         }
         & $launch
         Assert-True ($script:launches -eq 1) 'A failed launch is not retried on another tick.'
+        # Run the production timer callback against temporary progress and receipt files.
+        $telemetry = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'modules/05.Telemetry.ps1'), [ref]$null, [ref]$null)
+        foreach ($tree in @($ast,$telemetry)) {
+            foreach ($fn in $tree.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+                $n.Name -in @('Test-LDLCFinalizationReady','Publish-LDLCFinalizationReceipt','Sync-LDLCFinalDisplay','Limit-LDLCText','Read-LDLCProgressFile')},$true)) {
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+        }
+        $script:runtimeRoot = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))).FullName
+        function Get-LDLCRuntimeRoot { $script:runtimeRoot }
+        $script:progressFile = Join-Path $script:runtimeRoot 'LDLC_PROGRESS.txt'
+        $script:workerStartTicks = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks
+        $script:proc = [pscustomobject]@{Id=$PID; HasExited=$true}
+        $overlay = New-Object psobject
+        $overlay | Add-Member ScriptMethod Invalidate {}
+        $form = [pscustomobject]@{Cursor='Default'}
+        try {
+            [IO.File]::WriteAllText($script:progressFile,"100|First line`r`n98|Continuation")
+            Read-LDLCProgressFile
+            Assert-True ($script:percent -eq 100) 'Multiline message lost its actual percentage.'
+            [IO.File]::WriteAllText($script:progressFile,'98|Final checks')
+            $run = @{RunId='test';IsFinal=$true;FinishedAt='done';Status='success';CompletionConfirmed=$true}
+            foreach ($state in @('missing','success','warning','failed','timeout','stopped','unconfirmed','stale')) {
+                $script:finalDisplayReady = $false
+                $run.Status = if ($state -in @('unconfirmed','stale')) {'success'} else {$state}
+                $run.CompletionConfirmed = $state -in @('success','warning','stale')
+                if ($state -ne 'missing') { Publish-LDLCFinalizationReceipt -Payload @{Run=$run} -PayloadSaved $true }
+                if ($state -eq 'stale') { $script:workerStartTicks++ }
+                & $poll
+                if ($state -in @('success','warning')) {
+                    Assert-True ($script:percent -eq 100 -and $script:message -eq '') "Final UI must show 100% without details for $state."
+                    & $poll
+                    Assert-True ($script:percent -eq 100) 'A stale 98% file must not roll back completion.'
+                } else {
+                    Assert-True ($script:percent -lt 100) "Invalid completion for $state or a receipt for a different run."
+                }
+            }
+        } finally { Remove-Item -LiteralPath $script:runtimeRoot -Recurse -Force }
         Write-Host "OK first-paint lifecycle: $path"
     }
     Write-Host "OK $script:assertions assertions; real callbacks, fake timers/workers; no preparation or telemetry."

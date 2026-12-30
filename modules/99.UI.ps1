@@ -191,6 +191,8 @@ $script:previewTimeline = @(
 $script:percent = 0
 $script:message = if ($Preview) { $script:previewTimeline[0].Message } else { 'Initialisation de l environnement...' }
 $script:proc = $null
+$script:workerStartTicks = 0L
+$script:finalDisplayReady = $false
 $script:workerLaunchAttempted = $false
 $script:uiFirstPaintCompleted = $false
 $script:previewIndex = 0
@@ -320,7 +322,8 @@ function Read-LDLCProgressFile {
     }
 
     try {
-        $line = Get-Content $script:progressFile -ErrorAction Stop | Select-Object -Last 1
+        # A single record can contain a multiline warning. Its first field owns the percentage.
+        $line = (Get-Content -LiteralPath $script:progressFile -Raw -ErrorAction Stop) -replace '[\r\n]+', ' '
         if ($line -match '^(\d+)\|(.*)$') {
             $script:percent = [Math]::Max(0, [Math]::Min(100, [int]$matches[1]))
             $script:message = Limit-LDLCText -Text $matches[2] -MaxLength 78
@@ -570,11 +573,36 @@ function Update-LDLCCompactUi {
 }
 
 function Test-LDLCUiFinalizationReady {
+    param([switch]$PassThru)
     if (-not $script:proc) { return $false }
     try {
-        return (Test-LDLCFinalizationReady -RuntimeRoot $script:runtimeRoot -WorkerProcessId $script:proc.Id -WorkerStartTicks $script:proc.StartTime.ToUniversalTime().Ticks)
+        $ticks = $script:workerStartTicks
+        if (-not $ticks) { $ticks = $script:proc.StartTime.ToUniversalTime().Ticks }
+        return (Test-LDLCFinalizationReady -RuntimeRoot $script:runtimeRoot -WorkerProcessId $script:proc.Id -WorkerStartTicks $ticks -PassThru:$PassThru)
     }
     catch { return $false }
+}
+
+function Sync-LDLCFinalDisplay {
+    # The worker may finish between the timer's read and its HasExited check.
+    # A saved report alone also exists for failures. Require the current run's verdict.
+    Read-LDLCProgressFile
+    $receipt = Test-LDLCUiFinalizationReady -PassThru
+    if ($receipt) {
+        if ($receipt.CompletionConfirmed -is [bool] -and $receipt.CompletionConfirmed -and
+            $receipt.Status -in @('success', 'warning')) {
+            $script:percent = 100
+        } else {
+            $script:percent = [Math]::Min(99, [int]$script:percent)
+        }
+    }
+    # Keep diagnostics in the existing report, never on the finished customer screen.
+    if ($script:percent -eq 100) {
+        $script:message = ''
+        $script:finalDisplayReady = $true
+    } else {
+        $script:message = 'Preparation non terminee.'
+    }
 }
 
 function Stop-LDLCProcessTree {
@@ -871,6 +899,23 @@ function New-StagePath {
     return $path
 }
 
+function Get-LDLCMainUiSize {
+    param([Drawing.Rectangle]$WorkingArea, [Drawing.Size]$OriginalSize)
+
+    # Size in pixels, once for startup and for all subsequent monitor/DPI changes.
+    # Keep the smallest tested canvas readable, unless the desktop cannot fit it.
+    $target = [Math]::Min($WorkingArea.Width / $OriginalSize.Width, $WorkingArea.Height / $OriginalSize.Height) * 0.40
+    $width = [Math]::Min(1280, [Math]::Max(481, [int]($OriginalSize.Width * $target)))
+    $availableWidth = [Math]::Max(1, $WorkingArea.Width - 40)
+    $availableHeight = [Math]::Max(1, $WorkingArea.Height - 40)
+    $scale = [Math]::Min(1.0, [Math]::Min(
+        [Math]::Min($width, $availableWidth) / $OriginalSize.Width,
+        $availableHeight / $OriginalSize.Height))
+    return [Drawing.Size]::new(
+        [Math]::Max(1, [int]($OriginalSize.Width * $scale)),
+        [Math]::Max(1, [int]($OriginalSize.Height * $scale)))
+}
+
 function Update-LDLCMainUiLayout {
     param(
         [System.Windows.Forms.Form]$Form,
@@ -892,12 +937,9 @@ function Update-LDLCMainUiLayout {
     $signature = "$WorkingArea|$DisplayDpi|$($Form.ClientSize)|$($Picture.Bounds)|$($Overlay.Bounds)|$($CloseButton.Bounds)|$($CloseButton.Text)"
     if ($Form.Tag -is [hashtable] -and $Form.Tag.DisplaySignature -eq $signature) { return $false }
 
-    # Keep the same compact footprint; DPI changes must not enlarge the window.
-    $scale = [Math]::Min(1.0, [Math]::Min(
-        [int]($WorkingArea.Width * 0.47) / $OriginalImage.Width,
-        [int]($WorkingArea.Height * 0.47) / $OriginalImage.Height))
-    $width = [Math]::Max(1, [int]($OriginalImage.Width * $scale))
-    $height = [Math]::Max(1, [int]($OriginalImage.Height * $scale))
+    $size = Get-LDLCMainUiSize $WorkingArea $OriginalImage.Size
+    $width = $size.Width
+    $height = $size.Height
     $Form.Location = New-Object System.Drawing.Point ($WorkingArea.Left + 20), ([Math]::Max($WorkingArea.Top, ($WorkingArea.Bottom - $height - 20)))
     $Form.ClientSize = New-Object System.Drawing.Size $width, $height
     # Main forms are borderless; Size reflects clamping before WinForms refreshes
@@ -1115,9 +1157,11 @@ function Draw-LDLCProgressArea {
     if ($script:LDLCUiOverlay -and -not $script:LDLCUiOverlay.IsDisposed) {
         $script:LDLCUiOverlay.Tag = @{Panel=$panelBounds;Status=$statusRect;Bar=$barBounds;Detail=$detailRect;Meta=$metaRect;Percent=$percentRect;FooterTop=$footerTop}
     }
-    Draw-LDLCTextWithShadow -Graphics $Graphics -Text $status -Font $statusFont -Brush $whiteBrush -Bounds $statusRect -Format $textFormat -ShadowAlpha 210
-    Draw-LDLCTextWithShadow -Graphics $Graphics -Text $detail -Font $detailFont -Brush $blueTextBrush -Bounds $detailRect -Format $textFormat -ShadowAlpha 190
-    Draw-LDLCTextWithShadow -Graphics $Graphics -Text $meta -Font $metaFont -Brush $softBrush -Bounds $metaRect -Format $textFormat -ShadowAlpha 180
+    if ($script:percent -lt 100) {
+        Draw-LDLCTextWithShadow -Graphics $Graphics -Text $status -Font $statusFont -Brush $whiteBrush -Bounds $statusRect -Format $textFormat -ShadowAlpha 210
+        Draw-LDLCTextWithShadow -Graphics $Graphics -Text $detail -Font $detailFont -Brush $blueTextBrush -Bounds $detailRect -Format $textFormat -ShadowAlpha 190
+        Draw-LDLCTextWithShadow -Graphics $Graphics -Text $meta -Font $metaFont -Brush $softBrush -Bounds $metaRect -Format $textFormat -ShadowAlpha 180
+    }
 
     $barPath = New-RoundedRectanglePath -Bounds $barBounds -Radius (Convert-X 18)
     $barBack = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(210, 2, 28, 72))
@@ -1188,13 +1232,9 @@ try {
 
     $bgOriginal = [System.Drawing.Image]::FromFile($bgPath)
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $maxWidth = [int]($screen.Width * 0.47)
-    $maxHeight = [int]($screen.Height * 0.47)
-    $scale = [Math]::Min($maxWidth / $bgOriginal.Width, $maxHeight / $bgOriginal.Height)
-    if ($scale -gt 1) { $scale = 1 }
-
-    $displayWidth = [int]($bgOriginal.Width * $scale)
-    $displayHeight = [int]($bgOriginal.Height * $scale)
+    $initialSize = Get-LDLCMainUiSize $screen $bgOriginal.Size
+    $displayWidth = $initialSize.Width
+    $displayHeight = $initialSize.Height
     $script:scaleX = $displayWidth / $bgOriginal.Width
     $script:scaleY = $displayHeight / $bgOriginal.Height
 
@@ -1322,6 +1362,8 @@ try {
                 else {
                     throw 'Lanceur interne indisponible.'
                 }
+                # Process.StartTime may no longer be readable once the worker exits.
+                try { $script:workerStartTicks = $script:proc.StartTime.ToUniversalTime().Ticks } catch {}
             }
             catch {
                 $script:proc = $null
@@ -1366,7 +1408,7 @@ try {
             Update-LDLCPreviewProgress
         }
         else {
-            Read-LDLCProgressFile
+            if (-not $script:finalDisplayReady) { Read-LDLCProgressFile }
             try { Update-LDLCCompactUi -MainForm $form -RuntimeRoot $script:runtimeRoot -Worker $script:proc }
             catch {
                 Set-LDLCCompactUiState -MainForm $form -Active $false
@@ -1375,8 +1417,8 @@ try {
 
             if ($script:proc -and $script:proc.HasExited) {
                 $form.Cursor = 'Default'
-                if ($script:percent -lt 100 -and -not $script:closing) {
-                    $script:message = 'Script termine avant 100%. Consulte la console ou les logs.'
+                if (-not $script:closing -and -not $script:finalDisplayReady) {
+                    Sync-LDLCFinalDisplay
                 }
             }
         }

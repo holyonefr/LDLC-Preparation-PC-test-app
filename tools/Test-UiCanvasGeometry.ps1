@@ -85,7 +85,11 @@ try {
                     $script:MeasuredProgress = $null
                     $script:ObservedPercentBounds = $null
                     Draw-LDLCStageList -Graphics $graphics -ActiveIndex (Get-LDLCPhaseIndex $percent)
+                    $beforeProgress = $script:MeasuredText.Count
                     Draw-LDLCProgressArea -Graphics $graphics
+                    if ($percent -eq 100) {
+                        Assert-True ($script:MeasuredText.Count -eq $beforeProgress + 1 -and $script:MeasuredText[$beforeProgress].Text -eq '100%') 'Only the percentage belongs in the finished progress panel.'
+                    }
                     if (Get-Command Draw-LDLCVersionOverlay -ErrorAction SilentlyContinue) { Draw-LDLCVersionOverlay -Graphics $graphics }
                     $footer = @($script:MeasuredText | Where-Object Text -eq $script:LDLCAppVersionLabel)
                     Assert-True ($footer.Count -eq 1 -and $footer[0].TextWidth -le $footer[0].Bounds.Width) "Missing or clipped version at $scale/$dpi"

@@ -8,7 +8,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root "$Mod
 if ($errors.Count) { throw 'UI syntax invalid.' }
 foreach ($name in @('Convert-X', 'Convert-Y', 'Convert-FontSize', 'Initialize-LDLCUiPixelBuffer',
     'Resize-LDLCBackgroundBitmap', 'Apply-LDLCBitmapRoundedWindowMask', 'Remove-LDLCBitmapAlphaFringe',
-    'New-LDLCBitmapAlphaRegion', 'New-LDLCRoundedWindowRegion', 'New-RoundedRectanglePath', 'Update-LDLCMainUiLayout')) {
+    'New-LDLCBitmapAlphaRegion', 'New-LDLCRoundedWindowRegion', 'New-RoundedRectanglePath', 'Get-LDLCMainUiSize', 'Update-LDLCMainUiLayout')) {
     $definition = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name}, $true)
     if ($definition) { . ([scriptblock]::Create($definition.Extent.Text)) }
 }
@@ -45,6 +45,7 @@ try {
     $script:percent = 73; $script:message = 'Unchanged preparation state'
     $scenarios = 0
     foreach ($area in @(
+        (New-Object Drawing.Rectangle 0, 0, 3840, 2080),
         (New-Object Drawing.Rectangle 0, 0, 2560, 1392),
         (New-Object Drawing.Rectangle 0, 0, 1920, 1040),
         (New-Object Drawing.Rectangle 0, 0, 1366, 728),
@@ -55,6 +56,8 @@ try {
             # Simulate Windows resizing the HWND while the old canvas is still installed.
             $form.ClientSize = New-Object Drawing.Size 399, 183
             $changed = Update-LDLCMainUiLayout $form $picture $overlay $button $source -WorkingArea $area -DisplayDpi $dpi
+            $expectedWidth = @{3840=1280; 2560=1024; 1920=768; 1366=546; 1024=481}[$area.Width]
+            Assert-True ($form.ClientSize.Width -eq $expectedWidth) "Unexpected compact width for $area at $dpi DPI."
             Assert-True $changed 'Display changes must rebuild the layout.'
             Assert-True ($form.ClientSize -eq $picture.Image.Size) 'Image and window size differ: uncovered strip possible.'
             Assert-True ($picture.Bounds -eq $form.ClientRectangle) 'Picture does not fill the window.'

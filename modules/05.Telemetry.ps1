@@ -5,7 +5,7 @@
 # They are intentionally embedded so the compiled exe can report issues from any PC.
 $script:LDLCTelemetryEndpointUrl = 'https://script.google.com/macros/s/AKfycbwYe2r5-y8HeyfLjslbq7wI2BdFH0sj7TLJQSiUyeRdt_z7yytyTKsPQPPcT0HUcAci3g/exec'
 $script:LDLCTelemetryApiKey = 'LDLC-PrepTool-2026-ea2653c3d8f94cad9bbe4a2fa6fe8e18'
-$script:LDLCTelemetryToolVersion = '1.0.4'
+$script:LDLCTelemetryToolVersion = '1.0.6'
 $script:LDLCTelemetrySource = 'LDLCPreparationPC'
 $script:LDLCTelemetryApplicationSource = 'LDLC_PREPARATION_PC'
 $script:LDLCTelemetryEdition = 'LDLC'
@@ -1117,13 +1117,15 @@ function Send-LDLCTelemetryPayloads {
 }
 
 function Test-LDLCFinalizationReady {
-    param([string]$RuntimeRoot, [int]$WorkerProcessId, [long]$WorkerStartTicks)
+    param([string]$RuntimeRoot, [int]$WorkerProcessId, [long]$WorkerStartTicks, [switch]$PassThru)
     if ($WorkerProcessId -le 0 -or $WorkerStartTicks -le 0 -or [string]::IsNullOrWhiteSpace($RuntimeRoot)) { return $false }
     try {
         $receipt = [IO.File]::ReadAllText((Join-Path $RuntimeRoot 'LDLC_FINALIZATION.json')) | ConvertFrom-Json
-        return ($receipt.WorkerProcessId -eq $WorkerProcessId -and $receipt.WorkerStartTicks -eq $WorkerStartTicks -and $receipt.PayloadSaved -eq $true -and
+        $valid = ($receipt.WorkerProcessId -eq $WorkerProcessId -and $receipt.WorkerStartTicks -eq $WorkerStartTicks -and $receipt.PayloadSaved -eq $true -and
             $receipt.IsFinal -eq $true -and -not [string]::IsNullOrWhiteSpace($receipt.RunId) -and
             -not [string]::IsNullOrWhiteSpace($receipt.FinishedAt))
+        if ($valid -and $PassThru) { return $receipt }
+        return $valid
     }
     catch { return $false }
 }
@@ -1137,7 +1139,8 @@ function Publish-LDLCFinalizationReceipt {
         $path = Join-Path (Get-LDLCRuntimeRoot) 'LDLC_FINALIZATION.json'
         $temporary = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
         $receipt = [ordered]@{ WorkerProcessId = $PID; WorkerStartTicks = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks; RunId = $Payload.Run.RunId
-            IsFinal = $Payload.Run.IsFinal; FinishedAt = $Payload.Run.FinishedAt; PayloadSaved = $true }
+            IsFinal = $Payload.Run.IsFinal; FinishedAt = $Payload.Run.FinishedAt; PayloadSaved = $true
+            Status = $Payload.Run.Status; CompletionConfirmed = $Payload.Run.CompletionConfirmed }
         [IO.File]::WriteAllText($temporary, ($receipt | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
         Move-Item -LiteralPath $temporary -Destination $path -Force
     }
@@ -1202,7 +1205,7 @@ function Complete-LDLCTelemetryRun {
     $script:LDLCTelemetryLastQueueSaved = [bool]$saved
     Publish-LDLCFinalizationReceipt -Payload $payload -PayloadSaved ([bool]$saved)
     if ($null -ne $WorkflowCompleted) {
-        $percent = if ($WorkflowCompleted) { 100 } else { [math]::Min(99, $script:LDLCTelemetryProgressPercent) }
+        $percent = if ($WorkflowCompleted -and $payload.Run.Status -in @('success','warning')) { 100 } else { [math]::Min(99, $script:LDLCTelemetryProgressPercent) }
         $message = if ($reason) { $script:LDLCTelemetryLastMessage } else { 'Preparation terminee. Transmission de la validation...' }
         Write-LDLCFinalProgress $percent $message
     }

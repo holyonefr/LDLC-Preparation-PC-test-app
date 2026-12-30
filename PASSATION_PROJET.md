@@ -1,3 +1,12 @@
+## 1.0.6 — Interface principale compacte
+
+Le démarrage et le changement d’écran utilisent le même calcul dans Get-LDLCMainUiSize.
+La fenêtre vise 40 % de la zone de travail en conservant ses proportions et son ancrage en bas à gauche.
+La largeur reste entre 481 et 1 280 pixels si l’écran le permet. Le zoom Windows ne s’applique pas deux fois.
+À la fin, le panneau de progression conserve la barre pleine et 100 % sans afficher de détails au client.
+Le reçu local existant confirme la fin pour le bon processus, y compris avec avertissement. Une interruption
+ou un échec ne vaut pas confirmation. Le numéro 1.0.6 est commun aux quatre éditions.
+
 # 1.0.4 — GPU et maintenance
 
 Avant de créer les manifestes, le poste Windows de publication peut utiliser tools/Sign-PreparationRelease.ps1 avec un certificat de signature de code approuvé, son empreinte et le serveur d’horodatage de l’autorité. Sans certificat, seule la signature des manifestes est disponible. Ne jamais déposer la clé privée dans Git.
